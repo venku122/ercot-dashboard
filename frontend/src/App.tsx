@@ -23,7 +23,12 @@ import { rationalizeAlerts, type PublicAlert } from "./dashboard/alert-policy";
 import { chartDefinitions, chartGroups, seriesKey } from "./dashboard/chart-config";
 import { chartCoordinator } from "./dashboard/chart-coordinator";
 import { OverviewCharts } from "./dashboard/OverviewCharts";
-import { homepageSeries, overviewChartIds, engineeringChartIds } from "./dashboard/homepage-model";
+import {
+  evidenceTime,
+  homepageSeries,
+  overviewChartIds,
+  engineeringChartIds,
+} from "./dashboard/homepage-model";
 import { sortDiagnostics, summarizeDiagnostics } from "./dashboard/diagnostics";
 import {
   dataLifecycleCopy,
@@ -568,7 +573,39 @@ function DiagnosticList({
             Collection {source.collection_state} · data {source.freshness_state} ·{" "}
             {formatAge(source.data_age_seconds)}
           </p>
-          {source.source_timestamp_ts ? (
+          {source.missing_fields?.length ? (
+            <p role="status">Missing at latest report · {source.missing_fields.join(", ")}</p>
+          ) : null}
+          {source.provenance?.retrieved_at ? (
+            <details>
+              <summary>Source times and field coverage</summary>
+              <p>
+                {source.provenance.time_basis === "interval_end"
+                  ? "Interval ending"
+                  : source.provenance.time_basis === "publication"
+                    ? "Report time"
+                    : source.source_id === "operations_messages"
+                      ? "Most recent message"
+                      : "Observation"}{" "}
+                ·{" "}
+                {source.data_timestamp_ts ? evidenceTime(source.data_timestamp_ts) : "Unavailable"}
+              </p>
+              {source.source_timestamp_ts &&
+              !["metar", "operations_messages", "ercot_eea"].includes(source.source_id) &&
+              source.provenance.time_basis !== "publication" ? (
+                <p>Published · {evidenceTime(source.source_timestamp_ts)}</p>
+              ) : null}
+              <p>Retrieved · {evidenceTime(source.provenance.retrieved_at)}</p>
+              {source.updated_at ? (
+                <p>Health report received · {evidenceTime(source.updated_at)}</p>
+              ) : null}
+              {Object.entries(source.field_last_observed ?? {}).map(([field, ts]) => (
+                <p key={field}>
+                  {field} · last observed {evidenceTime(ts)}
+                </p>
+              ))}
+            </details>
+          ) : source.source_timestamp_ts ? (
             <time dateTime={new Date(source.source_timestamp_ts * 1000).toISOString()}>
               Source observation{" "}
               {new Date(source.source_timestamp_ts * 1000).toLocaleString("en-US", {

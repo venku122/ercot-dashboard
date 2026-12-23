@@ -298,7 +298,9 @@ export function OverviewCharts({
             aria-label="Settlement price ranking"
           >
             <h3>Settlement price snapshots</h3>
-            <p>Latest collection · $/MWh. Source interval is not retained by this feed.</p>
+            <p>
+              Prices in $/MWh. New readings use interval end. Older snapshots use collection time.
+            </p>
             <label className="homepage-price-select">
               History point
               <select value={selected} onChange={(event) => selectPoint(event.target.value)}>
@@ -320,7 +322,7 @@ export function OverviewCharts({
                 <small>
                   {marketTime(newest)}
                   {Date.now() / 1000 - newest > 1800 ? " · stale" : ""}. {coherent.length} of{" "}
-                  {(ranking ?? []).length} returned points share this collection time.
+                  {(ranking ?? []).length} returned points share this timestamp.
                 </small>
                 <table>
                   <thead>

@@ -119,3 +119,17 @@ The complete source inventory, exact current payload shapes, cadence, timestamp 
 - Docker marks a failing container unhealthy. An unhealthy state alone does not trigger a restart. Check storage and the receiver first, then collector delivery and upstream freshness. Confirm both probes recover and successful timestamps advance.
 - The **ERCOT public heartbeat** workflow runs outside the host every 15 minutes, subject to Actions scheduling. It checks dashboard availability, the age of the health response, and all 11 core feeds. Three failed checks 30 seconds apart fail the run. Run `python3 scripts/check_ercot_health.py` or dispatch the workflow to verify recovery. GitHub notification settings control delivery. Check scheduled workflow status after repository inactivity.
 - `GET /api/v1/events?active=1` selects active alert records independently of the chart range. Open-ended operations notices must have been observed within 15 minutes. An explicit end time takes precedence. The headline ignores notification drills and recognizes same-key cancellations, exact ERCOT cancellation references and paired emergency base point deactivation. Other free-text changes require review. Chart history is preserved.
+
+## Source timing and gap recovery
+
+System Health distinguishes observation or interval time, report publication, collector retrieval and receiver health reporting. Core field checks flag partial reports even when the HTTP request succeeded. Last observed times survive an omitted field. The public heartbeat checks for missing required fields. Matching timestamps are required for current supply ratios and fuel shares.
+
+Use `GET /api/v1/point-history?metric=ercot.pricing&tag=ercot_region:HB_HOUSTON&ts=1796547600` for up to 100 revisions at a Unix second, newest first within each point. New metric evidence includes a normalized payload hash, time basis and receipt times. Identical observations do not create revisions. Legacy points have limited timing evidence. A dated archive's Last Updated describes the retrieved report and may be later than the original interval.
+
+Prices are polled every five minutes for quarter-hour intervals. The collector revisits the current report and checks recent supply rows for late arrivals. For an older operating day run the following from ercot-collector.
+
+```sh
+deno run --allow-env --allow-net=www.ercot.com recover_prices.ts 20261206 > reviewed-prices.json
+```
+
+Review the JSON against the dated ERCOT report and native series before submitting eligible rows to the authenticated receiver's /api/ingest endpoint. The command only generates a payload. It requires complete days including both fall-back hours. Archive writes skip occupied quarters and the quarter before a legacy capture that may have arrived late. Repeat submissions do not overwrite existing prices. Compare native series before and after, retaining the original export and ingest counts. Leave uncertain gaps open. Aggregated views can hide short gaps.

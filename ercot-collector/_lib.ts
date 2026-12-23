@@ -17,6 +17,7 @@ export type MetricPoint = {
 };
 
 export type NormalizedMetric = {
+  provenance?: Record<string, unknown>;
   dedupe_key?: string;
   interval?: number;
   metric_name: string;
@@ -199,7 +200,10 @@ async function submitJson(endpoint: string, data: unknown) {
     body: JSON.stringify(data),
   });
   // A partial response is not confirmation of delivery.
-  await response.arrayBuffer();
+  if (endpoint === metricsEndpoint) {
+    const ack = await response.json();
+    if (ack.invalid !== 0) throw new Error("receiver_rejected_points");
+  } else await response.arrayBuffer();
 }
 
 function jsonBytes(value: unknown): number {
@@ -586,6 +590,12 @@ export async function runSourceLoop(adapter: SourceAdapter, offsetSeconds = 0) {
     collectorCycleStarted(adapter.sourceId);
     try {
       const result = await adapter.gather();
+      const retrieved = Math.floor(Date.now() / 1000);
+      const provenance = {
+        time_basis: "observation",
+        ...result.provenance,
+        retrieved_at: retrieved,
+      };
       collectorUpstreamSucceeded(adapter.sourceId);
       phase = "delivery";
       const { availability, rowCount } = sourceResultAvailability(result, adapter.allowValidEmpty);
@@ -610,7 +620,25 @@ export async function runSourceLoop(adapter: SourceAdapter, offsetSeconds = 0) {
               incrementalEventResult.checkpoint,
             )
           : { checkpoint: incrementalEventResult.checkpoint, events: [] };
-      await submitMetrics(incremental.metrics);
+      await submitMetrics(
+        incremental.metrics.map((m) => ({
+          ...m,
+          provenance: {
+            source_id: adapter.sourceId,
+            retrieved_at: retrieved,
+            time_basis:
+              m.metric_name.includes("forecast") || m.metric_name.startsWith("ercot.renewables.hsl")
+                ? "forecast_target"
+                : m.metric_name === "ercot.fuel_mix.seasonal_capacity_mw"
+                  ? "publication"
+                  : provenance.time_basis,
+            published_at: ["metar", "operations_messages", "ercot_eea"].includes(adapter.sourceId)
+              ? undefined
+              : result.sourceTimestamp,
+            payload_hash: result.payloadHash,
+          },
+        })),
+      );
       await submitEvents(incrementalEventResult.events);
       if (result.gridEventStream) {
         await submitGridEvents({
@@ -642,7 +670,7 @@ export async function runSourceLoop(adapter: SourceAdapter, offsetSeconds = 0) {
             : (result.dataTimestamp ?? result.sourceTimestamp),
         availability_status: availability,
         diagnostics: boundedSourceMetadata(result.diagnostics),
-        provenance: boundedSourceMetadata(result.provenance),
+        provenance: boundedSourceMetadata(provenance),
         payload_hash: result.payloadHash,
         row_count: rowCount,
         checkpoint: gridEventResult.checkpoint,
@@ -706,7 +734,8 @@ export async function runMetricsLoop(
       const pointTimestamps = data.flatMap((entry) =>
         entry.points.flatMap((point) => (point.timestamp ? [point.timestamp] : [])),
       );
-      const sourceTimestamp = pointTimestamps.length ? Math.max(...pointTimestamps) : attemptedAt;
+      const sourceTimestamp = pointTimestamps.length ? Math.max(...pointTimestamps) : undefined;
+      const upstreamHash = await payloadHash(data);
       data.push(
         metric(
           loopName,
@@ -730,7 +759,7 @@ export async function runMetricsLoop(
         attempted_at: attemptedAt,
         success: true,
         source_timestamp_ts: sourceTimestamp,
-        payload_hash: await payloadHash(data),
+        payload_hash: upstreamHash,
         row_count: data.reduce((total, entry) => total + entry.points.length, 0),
         publication_mode: "polling",
       });

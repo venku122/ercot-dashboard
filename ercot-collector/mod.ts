@@ -39,7 +39,7 @@ if (import.meta.main) {
     // 10+ minute loops, they can overlap, it's ok
     superviseCollectorRunner("ercot_eea", true, 600, startEea),
     superviseCollectorRunner("metar", true, 1_800, startMetar),
-    superviseCollectorRunner("ercot_pricing", true, 900, startPrices),
+    superviseCollectorRunner("ercot_pricing", true, 300, startPrices),
     superviseCollectorRunner("fuel_mix", true, 300, startFuelMix),
     superviseCollectorRunner("energy_storage", true, 300, startStorage),
     superviseCollectorRunner("supply_demand", true, 300, startSupplyDemand),

@@ -970,6 +970,23 @@ def init_db(conn: sqlite3.Connection) -> None:
         commit_each_batch=True,
         max_batches=SERIES_BACKFILL_MAX_BATCHES,
     )
+    # Keep the legacy metrics table and series identities intact. Append only on
+    # insert or revision, never on an identical retry.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS point_evidence (
+            metric_id INTEGER NOT NULL, revision INTEGER NOT NULL,
+            value REAL NOT NULL, source_id TEXT NOT NULL, time_basis TEXT NOT NULL,
+            published_at INTEGER, retrieved_at INTEGER NOT NULL, ingested_at INTEGER NOT NULL,
+            payload_hash TEXT NOT NULL, archive_day TEXT,
+            PRIMARY KEY(metric_id,revision)
+        ) WITHOUT ROWID
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS source_fields (
+            source_id TEXT NOT NULL, field TEXT NOT NULL, last_observed INTEGER,
+            PRIMARY KEY(source_id,field)
+        ) WITHOUT ROWID
+    """)
     # Build these once, after the bounded startup pass, so each partial index
     # contains only the rows needed by its corresponding read path.
     conn.execute(
@@ -1423,6 +1440,42 @@ def list_metric_correction_age(conn):
     ]
 
 
+def point_origin(item, current):
+    evidence = item.get("provenance")
+    if evidence is None:
+        return None
+    if not isinstance(evidence, dict):
+        raise ValueError("invalid_point_origin")
+    source = evidence.get("source_id")
+    basis = evidence.get("time_basis")
+    retrieved = evidence.get("retrieved_at")
+    published = evidence.get("published_at")
+    digest = evidence.get("payload_hash")
+    day = evidence.get("archive_day")
+    if not (
+        isinstance(source, str) and re.fullmatch(r"[a-z0-9_]{1,80}", source)
+        and basis in ("observation", "publication", "interval_end", "forecast_target")
+        and type(retrieved) is int and 0 < retrieved <= current + 120
+        and (published is None or type(published) is int and published > 0)
+        and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)
+        and (day is None or (
+            isinstance(day, str) and re.fullmatch(r"[0-9]{8}", day)
+            and item.get("metric_name") == "ercot.pricing"
+            and source == "ercot_pricing" and basis == "interval_end"
+        ))
+    ):
+        raise ValueError("invalid_point_origin")
+    return source, basis, published, retrieved, current, digest, day
+
+
+def record_evidence(conn, metric_id, value, origin):
+    conn.execute("""
+        INSERT INTO point_evidence
+        SELECT ?, COALESCE(MAX(revision),0)+1, ?, ?, ?, ?, ?, ?, ?, ?
+        FROM point_evidence WHERE metric_id=?
+    """, (metric_id, value, *origin, metric_id))
+
+
 def ingest_metrics(conn, payload, current_ts=None):
     inserted = 0
     updated = 0
@@ -1433,7 +1486,7 @@ def ingest_metrics(conn, payload, current_ts=None):
     correction_age_buckets = {bucket: 0 for bucket in CORRECTION_AGE_BUCKETS}
     historical_demand_timestamps = []
     ts_now = current_ts if current_ts is not None else now_ts()
-    conn.execute("BEGIN")
+    conn.execute("BEGIN IMMEDIATE")
     try:
         for item in payload:
             if not isinstance(item, dict):
@@ -1451,6 +1504,11 @@ def ingest_metrics(conn, payload, current_ts=None):
             if not isinstance(points, list):
                 invalid += 1
                 continue
+            try:
+                origin = point_origin(item, ts_now)
+            except ValueError:
+                invalid += len(points) or 1
+                continue
             item_dedupe = item.get("dedupe_key")
             for point_index, point in enumerate(points):
                 ts = None
@@ -1467,6 +1525,9 @@ def ingest_metrics(conn, payload, current_ts=None):
                     value = point[1]
                 else:
                     timestamp_was_provided = False
+                if origin and (not timestamp_was_provided or not point_dedupe or not ts or ts < 0):
+                    invalid += 1
+                    continue
                 if ts is None:
                     ts = ts_now
                 try:
@@ -1494,6 +1555,39 @@ def ingest_metrics(conn, payload, current_ts=None):
                         """,
                         (dedupe_key,),
                     ).fetchone()
+                if origin and existing:
+                    if existing[2] != ts or existing[7] != series_id:
+                        invalid += 1
+                        continue
+                    prior = conn.execute(
+                        "SELECT published_at FROM point_evidence WHERE metric_id=? ORDER BY revision DESC LIMIT 1",
+                        (existing[0],),
+                    ).fetchone()
+                    if prior and prior[0] and (origin[2] or 0) < prior[0]:
+                        unchanged += 1
+                        continue
+                if origin and metric_name == "ercot.pricing":
+                    # Legacy captures occurred after interval end. Never add a
+                    # second sample in that quarter, or replace history on replay.
+                    if ts % 900 or ts > ts_now + 60:
+                        invalid += 1
+                        continue
+                    if existing is None or origin[-1]:
+                        occupied = conn.execute(
+                            "SELECT 1 FROM metrics WHERE series_id=? AND ts>=? AND ts<? LIMIT 1",
+                            (series_id, ts, ts + 900),
+                        ).fetchone()
+                        # The old collector often sampled one quarter late.
+                        # Leave that edge untouched unless it has exact evidence.
+                        if not occupied and not existing:
+                            occupied = conn.execute("""
+                                SELECT 1 FROM metrics m WHERE series_id=? AND ts>=? AND ts<?
+                                  AND NOT EXISTS (SELECT 1 FROM point_evidence e WHERE e.metric_id=m.id)
+                                LIMIT 1
+                            """, (series_id, ts + 900, ts + 1800)).fetchone()
+                        if occupied or existing:
+                            unchanged += 1
+                            continue
                 values = (
                     metric_name,
                     int(ts),
@@ -1565,6 +1659,8 @@ def ingest_metrics(conn, payload, current_ts=None):
                     )
                     metric_id = cur.lastrowid
                     inserted += 1
+                if origin is not None:
+                    record_evidence(conn, metric_id, numeric_value, origin)
                 if (
                     metric_name == "ercot.supply_demand.demand_mw"
                     and tags == ["source:supply_demand"]
@@ -1809,6 +1905,16 @@ def update_source_health(conn, attempt, current_ts=None, commit=True):
             availability_status,
         ),
     )
+    if success:
+        fields = (parse_source_metadata_json(diagnostics_json) or {}).get("field_times")
+        if isinstance(fields, dict):
+            for field, ts in fields.items():
+                if type(ts) is int and 0 < ts <= updated_at + 120:
+                    conn.execute("""
+                        INSERT INTO source_fields VALUES(?,?,?)
+                        ON CONFLICT(source_id,field) DO UPDATE SET
+                        last_observed=max(last_observed,excluded.last_observed)
+                    """, (source_id, field, ts))
     if commit:
         conn.commit()
 
@@ -1876,10 +1982,18 @@ def list_source_health(conn, current_ts=None):
         """
     ).fetchall()
     output = []
+    field_history = defaultdict(dict)
+    for source, field, ts in conn.execute("SELECT source_id,field,last_observed FROM source_fields"):
+        field_history[source][field] = ts
     for row in rows:
         if row[0] in DISABLED_SOURCE_IDS:
             continue
         states = source_state(row, current_ts)
+        diagnostics = parse_source_metadata_json(row[15]) or {}
+        missing = diagnostics.get("missing_fields")
+        partial = isinstance(missing, list) and bool(missing)
+        if partial and states["state"] == "healthy":
+            states["state"] = "delayed"
         output.append(
             {
                 "source_id": row[0],
@@ -1899,6 +2013,8 @@ def list_source_health(conn, current_ts=None):
                 "state": states["state"],
                 "age_seconds": states["data_age_seconds"],
                 "collection_state": states["collection_state"],
+                "field_last_observed": field_history[row[0]],
+                "missing_fields": missing if partial else [],
                 "freshness_state": states["freshness_state"],
                 "collection_age_seconds": states["collection_age_seconds"],
                 "source_age_seconds": states["source_age_seconds"],
@@ -5190,6 +5306,38 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(
                 200, cached, cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}"
             )
+            return
+        if parsed.path == "/api/v1/point-history":
+            if not self._rate_limit("point_history", RATE_LIMIT_STATUS_RPM):
+                return
+            qs = parse_qs(parsed.query)
+            metric = qs.get("metric", [""])[0]
+            ts = parse_positive_int(qs.get("ts", [""])[0])
+            tags = normalize_tags(qs.get("tag", []))
+            if not metric or not ts or ts > 10000000000:
+                self._send_json(400, {"error": "invalid_point"})
+                return
+            conn = get_db()
+            selector, params = normalized_series_selector_sql(metric, tags)
+            rows = conn.execute(
+                """SELECT m.tags, m.value, e.revision, e.value, e.source_id, e.time_basis,
+                          e.published_at, e.retrieved_at, e.ingested_at, e.payload_hash, e.archive_day
+                   FROM metrics m LEFT JOIN point_evidence e ON e.metric_id=m.id
+                   WHERE m.ts=? AND m.series_id IN (""" + selector + """)
+                   ORDER BY m.id DESC, e.revision DESC LIMIT 101""",
+                [ts, *params],
+            ).fetchall()
+            legacy = "legacy_capture" if metric == "ercot.pricing" or metric.startswith(
+                ("ercot_ancillary.", "ercot.Frequency.", "ercot.Real_Time_Data.")
+            ) else "unrecorded"
+            history = [
+                dict(tags=json.loads(r[0] or "[]"), value=r[3] if r[2] else r[1],
+                     revision=r[2], source_id=r[4], time_basis=r[5] or legacy,
+                     published_at=r[6], retrieved_at=r[7], ingested_at=r[8],
+                     payload_hash=r[9], archive_day=r[10]) for r in rows[:100]
+            ]
+            self._send_json(200, {"ts": ts, "history": history, "truncated": len(rows)>100},
+                            cache_control="no-store")
             return
         if parsed.path == "/api/v1/events":
             if not self._rate_limit("events", RATE_LIMIT_STATUS_RPM):

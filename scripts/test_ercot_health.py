@@ -15,6 +15,10 @@ class HealthTests(unittest.TestCase):
         self.assertTrue(problems(payload, now + 3600))
         self.assertTrue(problems(dict(as_of=now, sources=sources[1:]), now))
         grid = sources[0]
+        grid["missing_fields"] = ["frequency"]
+        self.assertIn("ercot_realtime missing required fields", problems(payload, now))
+        grid["missing_fields"] = []
+        self.assertEqual(problems(payload, now), [])
         for field, value in [
             ("last_success_ts", now - 600), ("updated_at", now - 600),
             ("last_success_ts", now + 120), ("collection_state", "failed"),

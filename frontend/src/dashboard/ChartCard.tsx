@@ -25,6 +25,8 @@ import {
   alignedGeneration,
   displayPoints,
   seriesGapSeconds,
+  chartGaps,
+  evidenceTime,
   marketTime,
   precedingObservation,
 } from "./homepage-model";
@@ -1097,6 +1099,35 @@ export function ChartCard({
       {hasData ? (
         <details className="accessible-data" ref={accessibleDataRef}>
           <summary>Accessible data table</summary>
+          {visibleSeries.map((series) => {
+            const loaded = seriesData.get(seriesKey(chart.id, series.id));
+            const points = loaded?.points ?? [];
+            const gaps = chartGaps(points, seriesGapSeconds(chart.id, series, loaded));
+            return (
+              <div key={series.id}>
+                <p>
+                  {series.label} · showing {Math.min(points.length, 250)} of {points.length} plotted
+                  values · {gaps.length} internal chart gaps
+                </p>
+                {gaps.length > 0 ? (
+                  <details>
+                    <summary>Gap ranges for {series.label}</summary>
+                    <ul>
+                      {gaps.map(({ start, end }) => (
+                        <li key={start}>
+                          {evidenceTime(start)} to {evidenceTime(end)}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                ) : null}
+              </div>
+            );
+          })}
+          <p>
+            Times are Central with UTC offsets. Gaps reflect the displayed resolution. Aggregates
+            can hide shorter gaps.
+          </p>
           <div className="table-scroll">
             <table>
               <thead>
@@ -1113,7 +1144,11 @@ export function ChartCard({
                     .map(([timestamp, value]) => (
                       <tr key={`${series.id}:${timestamp}`}>
                         <td>{series.label}</td>
-                        <td>{new Date(timestamp * 1000).toISOString()}</td>
+                        <td>
+                          <time dateTime={new Date(timestamp * 1000).toISOString()}>
+                            {evidenceTime(timestamp)}
+                          </time>
+                        </td>
                         <td>{formatValue(value, chart.unit)}</td>
                       </tr>
                     )),

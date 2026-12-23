@@ -1,9 +1,9 @@
+import { coverage, finiteReading } from "./accuracy.ts";
 import {
   epochSeconds,
   fetch,
   headers,
   metricSeries,
-  numeric,
   parseErcotTimestamp,
   payloadHash,
   runSourceLoop,
@@ -24,11 +24,17 @@ type SupplyPayload = {
 
 function points(rows: SupplyRow[], field: string) {
   return rows
-    .filter((row) => row[field] !== undefined && row[field] !== null)
-    .map((row) => ({
-      timestamp: row.epoch ? epochSeconds(row.epoch) : parseErcotTimestamp(row.timestamp),
-      value: numeric(row[field], field),
-    }))
+    .flatMap((row) => {
+      const value = finiteReading(row[field]);
+      return value === null
+        ? []
+        : [
+            {
+              timestamp: row.epoch ? epochSeconds(row.epoch) : parseErcotTimestamp(row.timestamp),
+              value,
+            },
+          ];
+    })
     .sort((left, right) => left.timestamp - right.timestamp);
 }
 
@@ -49,13 +55,17 @@ export async function parseSupplyDemand(payload: SupplyPayload): Promise<SourceR
     const series = points(rows, field);
     if (series.length) metrics.push(metricSeries(SOURCE_ID, metricName, series));
   }
-  const actualDemand = metrics.find(
-    (entry) => entry.metric_name === "ercot.supply_demand.demand_mw",
+  const latest = (metric: string) =>
+    metrics.find((m) => m.metric_name === metric)?.points.at(-1)?.timestamp ?? null;
+  const demand = latest("ercot.supply_demand.demand_mw");
+  const capacity = latest("ercot.supply_demand.available_capacity_mw");
+  if (!demand && !capacity) throw new Error("supply_demand_zero_core_rows");
+  const dataTimestamp = Math.max(demand ?? 0, capacity ?? 0);
+  const expected = Math.max(
+    ...actualRows.map((row) =>
+      row.epoch ? epochSeconds(row.epoch) : parseErcotTimestamp(row.timestamp),
+    ),
   );
-  if (!actualDemand?.points.length) {
-    throw new Error("supply_demand_zero_core_rows");
-  }
-  const dataTimestamp = Math.max(...actualDemand.points.map((point) => point.timestamp ?? 0));
   return {
     metrics,
     events: [],
@@ -63,6 +73,7 @@ export async function parseSupplyDemand(payload: SupplyPayload): Promise<SourceR
     dataTimestamp,
     payloadHash: await payloadHash(payload),
     diagnostics: {
+      ...coverage({ demand, capacity }, expected),
       sourceRows: sourceRows.length,
       actualRows: actualRows.length,
       forecastRows: forecastRows.length,
@@ -85,7 +96,7 @@ export const adapter: SourceAdapter = {
     "ercot.supply_demand.forecast_demand_mw",
     "ercot.supply_demand.forecast_available_capacity_mw",
   ],
-  overlapSeconds: 3600,
+  overlapSeconds: 90000,
   gather,
 };
 

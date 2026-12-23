@@ -1,43 +1,57 @@
-// deno run --allow-net --allow-env examples/emit-metrics.ts
+import {
+  fetch,
+  headers,
+  parseErcotTimestamp,
+  payloadHash,
+  runSourceLoop,
+  type NormalizedMetric,
+  type SourceResult,
+} from "./_lib.ts";
+import { coverage, finiteReading, identify } from "./accuracy.ts";
+const url =
+  "https://www.ercot.com/api/1/services/read/dashboards/ancillary-service-capacity-monitor.json";
 
-import { fetch, headers, runMetricsLoop, type NormalizedMetric } from "./_lib.ts";
-export async function start() {
-  await runMetricsLoop(grabUserMetrics, 5, "ercot_ancillary");
-}
-if (import.meta.main) start();
-
-type AncillaryResponse = {
+export async function parseAncillary(body: {
   lastUpdated?: string;
-  data?: Record<string, Array<[string, string | number]>>;
-};
-
-async function grabUserMetrics(): Promise<NormalizedMetric[]> {
-  const body = (await fetch(
-    "https://www.ercot.com/api/1/services/read/dashboards/ancillary-service-capacity-monitor.json",
-    headers("application/json"),
-  ).then((x) => x.json())) as AncillaryResponse;
-
-  const metrics = new Array<NormalizedMetric>();
-  const groups = body.data ?? {};
-  let prcValue: number | undefined;
-  for (const [group, rows] of Object.entries(groups)) {
-    for (const row of rows.slice(1)) {
-      const [key, rawValue] = row;
-      if (!key) continue;
-      const value = parseFloat(String(rawValue).replace(/,/g, ""));
-      if (Number.isNaN(value)) continue;
-      if (key === "prc") prcValue = value;
+  data?: Record<string, Array<[string, unknown]>>;
+}): Promise<SourceResult> {
+  const ts = parseErcotTimestamp(body.lastUpdated);
+  const metrics: NormalizedMetric[] = [];
+  let prc = false;
+  for (const [group, rows] of Object.entries(body.data ?? {})) {
+    if (rows[0]?.[0] !== "key" || rows[0]?.[1] !== "value")
+      throw new Error("invalid_ancillary_columns");
+    for (const [key, raw] of rows.slice(1)) {
+      const value = finiteReading(raw);
+      if (!key || value === null) continue;
+      if (key === "prc" && group === "ercotWidePhysicalResponsiveCapabilityGroup") prc = true;
       metrics.push({
-        metric_name: `ercot_ancillary.${key}`,
-        tags: [`group:${group}`],
-        points: [{ value }],
+        metric_name: "ercot_ancillary." + key,
+        tags: ["group:" + group],
+        points: [{ timestamp: ts, value }],
         interval: 60,
         metric_type: "gauge",
       });
     }
   }
-
-  console.log(new Date(), "ancillary", body.lastUpdated ?? "unknown", prcValue);
-
-  return metrics;
+  if (!metrics.length) throw new Error("ancillary_zero_core_rows");
+  return {
+    metrics: identify("ercot_ancillary", metrics),
+    events: [],
+    sourceTimestamp: ts,
+    dataTimestamp: ts,
+    payloadHash: await payloadHash(body),
+    diagnostics: coverage({ prc: prc ? ts : null }, ts),
+    provenance: { time_basis: "publication", source_url: url },
+  };
 }
+export async function start() {
+  await runSourceLoop({
+    sourceId: "ercot_ancillary",
+    displayName: "ERCOT ancillary services",
+    expectedIntervalSeconds: 300,
+    gather: async () =>
+      parseAncillary(await (await fetch(url, headers("application/json"))).json()),
+  });
+}
+if (import.meta.main) await start();

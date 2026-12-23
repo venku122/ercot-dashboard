@@ -158,3 +158,24 @@ export const marketTime = (ts: number) =>
     minute: "2-digit",
     timeZoneName: "short",
   }).format(ts * 1000);
+
+const exactClock = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Chicago",
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+  timeZoneName: "shortOffset",
+});
+export function evidenceTime(ts: number) {
+  return exactClock.format(ts * 1000) + " CT";
+}
+
+export function chartGaps(points: Point[], threshold: number) {
+  return points.flatMap(([end], i) => {
+    const previous = points[i - 1];
+    return previous && end - previous[0] > threshold ? [{ start: previous[0], end }] : [];
+  });
+}

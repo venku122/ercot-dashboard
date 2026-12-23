@@ -25,7 +25,7 @@ const materialSourceIds = new Set([
 ]);
 
 function isProblem(source: SourceHealth) {
-  return source.state === "failed" || source.state === "stale";
+  return source.state === "failed" || source.state === "stale" || !!source.missing_fields?.length;
 }
 
 function activeOperationalEvent(events: readonly EventRecord[], now: number) {
