@@ -989,6 +989,28 @@ class SourceHealthAndBoundsTests(unittest.TestCase):
             current_ts=timestamp,
         )
 
+    def test_forecast_delivery_never_refreshes_wind_observation(self):
+        def deliver(at, actual):
+            server.update_source_health(self.conn, {
+                "source_id": "wind_solar", "display_name": "Renewables",
+                "expected_interval_seconds": 300, "publication_interval_seconds": 3600,
+                "attempted_at": at, "source_timestamp_ts": at, "success": True,
+                "data_timestamp_ts": actual, "availability_status": "available",
+                "diagnostics": {"awaiting_actuals": actual is None},
+            }, current_ts=at)
+            return server.list_source_health(self.conn, at)[0]
+
+        first = deliver(10000, None)
+        self.assertIsNone(first["data_age_seconds"])
+        self.assertEqual(first["freshness_state"], "unknown")
+        deliver(10500, 10400)
+        midnight = deliver(11000, None)
+        self.assertEqual(midnight["last_success_ts"], 11000)
+        self.assertEqual(midnight["data_timestamp_ts"], 10400)
+        self.assertEqual(midnight["freshness_state"], "delayed")
+        self.assertEqual(deliver(26000, None)["freshness_state"], "stale")
+        self.assertEqual(deliver(27000, 26900)["freshness_state"], "fresh")
+
     def test_source_health_derives_healthy_delayed_stale_and_failed(self):
         self.attempt(1000)
         self.assertEqual(server.list_source_health(self.conn, 1100)[0]["state"], "healthy")

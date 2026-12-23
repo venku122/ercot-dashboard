@@ -41,7 +41,8 @@ export type NormalizedEvent = {
 };
 
 export type SourceResult = {
-  dataTimestamp?: number;
+  // Explicit null means a forecast was delivered without a new observation.
+  dataTimestamp?: number | null;
   diagnostics?: Record<string, unknown>;
   events: NormalizedEvent[];
   gridEvents?: GridEventIngestEvent[];
@@ -636,7 +637,9 @@ export async function runSourceLoop(adapter: SourceAdapter, offsetSeconds = 0) {
         success: true,
         source_timestamp_ts: result.sourceTimestamp,
         data_timestamp_ts:
-          availability === "empty" ? undefined : (result.dataTimestamp ?? result.sourceTimestamp),
+          availability === "empty" || result.dataTimestamp === null
+            ? undefined
+            : (result.dataTimestamp ?? result.sourceTimestamp),
         availability_status: availability,
         diagnostics: boundedSourceMetadata(result.diagnostics),
         provenance: boundedSourceMetadata(result.provenance),
