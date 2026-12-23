@@ -246,3 +246,23 @@ for (const width of [390, 1440]) {
     await expect(status).not.toContainText("Data current");
   });
 }
+
+test("Chart marker filtering survives a reload and leaves messages available", async ({ page }) => {
+  await installMobileApi(page, "active-event");
+  await page.goto("/?events=1");
+  const messages = page.getByRole("button", { name: /Operations messages/ });
+  await expect(messages).toContainText(/[1-9] in window/);
+  await page.getByRole("button", { name: "Time & compare" }).click();
+  const filter = page.getByLabel("Chart markers");
+  await expect(filter).toHaveValue("alerts");
+  await filter.selectOption("all");
+  await expect(page).toHaveURL(/markers=all/);
+  await filter.selectOption("none");
+  await expect(page).toHaveURL(/markers=none/);
+  await page.reload();
+  await page.getByRole("button", { name: "Time & compare" }).click();
+  await expect(filter).toHaveValue("none");
+  await page.keyboard.press("Escape");
+  await messages.click();
+  await expect(page.getByRole("dialog")).toContainText("Transmission constraint");
+});

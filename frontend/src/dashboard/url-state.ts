@@ -41,6 +41,7 @@ export function dashboardStateFromUrl(url: URL, now: number): DashboardState {
       "past-24-hours",
       ERCOT_TIME_RANGE_CONFIG.defaultTimezone,
     );
+  const markers = params.get("markers");
   const compareParam = params.get("compare") as CompareMode | null;
   const legendParam = params.get("legend") as LegendMode | null;
   const customCompareSeconds = Math.max(
@@ -52,6 +53,7 @@ export function dashboardStateFromUrl(url: URL, now: number): DashboardState {
     compare: compareParam && compareModes.has(compareParam) ? compareParam : "none",
     customCompareSeconds,
     events: params.get("events") !== "0",
+    eventMarkers: markers === "all" || markers === "none" ? markers : "alerts",
     history: params.get("history") === "1",
     expandedChart: params.get("inspect"),
     hiddenSeries: new Set(
@@ -76,6 +78,8 @@ export function dashboardStateToUrl(
   if (state.compare === "custom") params.set("compare_offset", String(state.customCompareSeconds));
   else params.delete("compare_offset");
   params.set("events", state.events ? "1" : "0");
+  if (state.eventMarkers === "alerts") params.delete("markers");
+  else params.set("markers", state.eventMarkers);
   if (state.history) params.set("history", "1");
   else params.set("history", "0");
   params.set("legend", state.legendMode);

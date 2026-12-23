@@ -1,3 +1,4 @@
+import { chartMarkers } from "./dashboard/operations-timeline";
 import {
   lazy,
   Suspense,
@@ -248,6 +249,23 @@ function DashboardControls({ onExplicitLegend, setState, state }: ControlProps) 
           type="checkbox"
         />
         <span>Operations events</span>
+      </label>
+      <label>
+        <span>Chart markers</span>
+        <select
+          aria-label="Chart markers"
+          disabled={!state.events}
+          value={state.eventMarkers}
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            if (value === "alerts" || value === "all" || value === "none")
+              setState((current) => ({ ...current, eventMarkers: value }));
+          }}
+        >
+          <option value="alerts">Watches, warnings &amp; emergencies</option>
+          <option value="all">All messages</option>
+          <option value="none">Off</option>
+        </select>
       </label>
     </>
   );
@@ -1065,6 +1083,10 @@ export function App() {
       : sourceLifecycleState === "waiting"
         ? "No source-health sample has been reported yet."
         : dataLifecycleCopy[sourceLifecycleState].detail;
+  const markers = useMemo(
+    () => chartMarkers(events, state.events ? state.eventMarkers : "none"),
+    [events, state.events, state.eventMarkers],
+  );
   const eventsLoading = Boolean(state.events && overviewLoading && !events.length);
   const eventsUnavailable = Boolean(
     state.events && !overviewLoading && effectiveRequestError && !events.length,
@@ -1128,7 +1150,7 @@ export function App() {
         chart={chart}
         light={light && selectedView === "overview"}
         compare={state.compare}
-        events={state.events ? events : []}
+        markers={markers}
         hiddenSeries={state.hiddenSeries}
         inspect={state.expandedChart === chart.id}
         legendMode={state.legendMode}

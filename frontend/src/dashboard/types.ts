@@ -20,6 +20,7 @@ export type DashboardState = {
   compare: CompareMode;
   customCompareSeconds: number;
   events: boolean;
+  eventMarkers: "alerts" | "all" | "none";
   history: boolean;
   expandedChart: string | null;
   hiddenSeries: Set<string>;
