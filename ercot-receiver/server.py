@@ -9,6 +9,8 @@ import sqlite3
 import sys
 import threading
 import time
+from contextlib import closing
+from pathlib import Path
 from collections import Counter, OrderedDict, defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
@@ -1066,6 +1068,14 @@ def init_db(conn: sqlite3.Connection) -> None:
         )
         """
     )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_events_active ON events(starts_at DESC) "
+        "WHERE lower(trim(status)) = 'active'"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_events_cancellations ON events(source_id, starts_at) "
+        "WHERE lower(trim(status)) IN ('cancelled', 'canceled')"
+    )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_events_starts_at ON events(starts_at)")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_events_type_status ON events(event_type, status)"
@@ -1093,6 +1103,24 @@ def get_db() -> sqlite3.Connection:
         conn.execute("PRAGMA synchronous=NORMAL")
         DB_LOCAL.conn = conn
     return conn
+
+
+def receiver_readiness():
+    # Independent read-only connection. Never create a missing database, change
+    # journal mode or wait behind an ingest transaction for the normal 5s.
+    uri = Path(DB_PATH).resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=0.075)) as conn:
+        row = conn.execute(
+            "SELECT last_success_ts, updated_at FROM collector_sources WHERE source_id=?",
+            ("ercot_realtime",),
+        ).fetchone()
+    # A new database must be ready before the first collector delivery.
+    return {
+        "ready": True,
+        "as_of": now_ts(),
+        "last_realtime_success": row[0] if row else None,
+        "last_realtime_report": row[1] if row else None,
+    }
 
 
 def now_ts() -> int:
@@ -3610,6 +3638,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/healthz":
+            self._send_json(200, {"alive": True}, cache_control="no-store")
+            return
+        if parsed.path == "/readyz":
+            try:
+                payload = receiver_readiness()
+            except (sqlite3.Error, OSError):
+                self._send_json(503, {"ready": False}, cache_control="no-store")
+                return
+            self._send_json(200, payload, cache_control="no-store")
+            return
         if parsed.path == "/api/v1/external-context":
             if parsed.query:
                 self._send_json(400, {"error": "invalid_external_context_request"}, cache_control="no-store")
@@ -5162,6 +5201,34 @@ class Handler(BaseHTTPRequestHandler):
                 return
             clauses = ["1 = 1"]
             params = []
+            if qs.get("active") == ["1"]:
+                current = now_ts()
+                clauses.extend([
+                    "lower(trim(status)) = 'active'",
+                    "starts_at <= ?",
+                    "(ends_at IS NULL OR ends_at > ?)",
+                    "lower(trim(severity)) IN ('watch','warning','emergency','critical')",
+                    # The operations archive retains Active on superseded records.
+                    # observed_at advances each poll while a notice is still listed.
+                    "(source_id != 'operations_messages' OR ends_at IS NOT NULL "
+                    "OR observed_at BETWEEN ? AND ?)",
+                    "lower(trim(coalesce(body, title))) NOT LIKE 'ercot emergency notification test%'",
+                    "lower(trim(coalesce(body, title))) NOT LIKE 'end of ercot emergency notification test%'",
+                    # Match only an explicit reference or the known paired state.
+                    """NOT EXISTS (
+                        SELECT 1 FROM events AS c
+                        WHERE c.source_id = events.source_id
+                          AND lower(trim(c.status)) IN ('cancelled', 'canceled')
+                          AND c.starts_at BETWEEN events.starts_at AND ?
+                          AND (
+                            lower(trim(c.body)) = 'ercot has cancelled the following notice: '
+                                || lower(trim(events.body))
+                            OR (lower(trim(events.body)) = 'ercot emergency base points are enabled'
+                                AND lower(trim(c.body)) = 'ercot emergency base points are disabled')
+                          )
+                    )""",
+                ])
+                params.extend([current, current, current - 900, current + 60, current])
             if since is not None:
                 clauses.append("starts_at >= ?")
                 params.append(since)
@@ -5208,7 +5275,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(
                 200,
                 {"events": events, "count": len(events), "limit": limit},
-                cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}",
+                cache_control="no-store" if qs.get("active") == ["1"]
+                else f"public, max-age={CACHE_CONTROL_MAX_AGE}",
             )
             return
         if parsed.path == "/api/v1/overview":
@@ -5289,13 +5357,26 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/status":
             if not self._rate_limit("status", RATE_LIMIT_STATUS_RPM):
                 return
-            conn = get_db()
-            total = conn.execute("SELECT COUNT(*) FROM metrics").fetchone()[0]
+            app = self._app_server()
+            # Historical counts are diagnostic only. Coalesce concurrent refreshes.
+            def counts():
+                cached = app.cache.get("status-counts")
+                if cached is not None:
+                    return cached
+                conn = get_db()
+                value = {
+                    "rows": conn.execute("SELECT COUNT(*) FROM metrics").fetchone()[0],
+                    "normalized_series": normalized_series_readiness(conn),
+                    "counts_as_of": now_ts(),
+                }
+                app.cache.set("status-counts", value, ttl_seconds=300)
+                return value
+
+            snapshot, _ = app.singleflight.do("status-counts", counts)
             self._send_json(
                 200,
                 {
-                    "rows": total,
-                    "normalized_series": normalized_series_readiness(conn),
+                    **snapshot,
                     "cache": self._app_server().cache.stats(),
                     "cache_metrics": tile_metrics_snapshot(self._app_server()),
                 },

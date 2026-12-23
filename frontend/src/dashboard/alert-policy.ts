@@ -1,5 +1,5 @@
 import type { EventRecord, SourceHealth } from "./types";
-import { isPublicOperationsEvent } from "./operations-timeline";
+import { isPublicOperationsEvent, noticeSeverity } from "./operations-timeline";
 
 export type PublicAlert = {
   action: "retry-data" | "review-diagnostics" | "review-operations";
@@ -22,7 +22,7 @@ const eventPriority: Record<PublicAlert["severity"], number> = { critical: 0, wa
 
 function operationalAlert(event: EventRecord): PublicAlert | null {
   const status = event.status?.trim().toLowerCase() ?? "";
-  const severity = event.severity?.trim().toLowerCase() ?? "";
+  const severity = noticeSeverity(event);
   if (status !== "active" || !["emergency", "warning", "watch"].includes(severity)) return null;
   const critical = severity === "emergency";
   return {

@@ -1427,6 +1427,79 @@ class HttpQueryBoundsTests(unittest.TestCase):
         )
         return (*result, response_body) if return_raw else result
 
+    def test_health_database_loss_and_recovery(self):
+        path = Path(server.DB_PATH)
+        backup = path.with_suffix(".backup")
+        with mock.patch.object(server, "normalized_series_readiness", side_effect=AssertionError):
+            self.assertTrue(self.invoke("GET", "/readyz")[0]["ready"])
+            path.rename(backup)
+            try:
+                self.assertEqual(self.invoke("GET", "/healthz")[0], {"alive": True})
+                body, headers = self.invoke("GET", "/readyz", expected_status=503)
+                self.assertEqual(body, {"ready": False})
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertFalse(path.exists())
+            finally:
+                backup.rename(path)
+            conn = server.get_db()
+            server.update_source_health(conn, {
+                "source_id": "ercot_realtime", "display_name": "Grid",
+                "expected_interval_seconds": 60, "success": True, "attempted_at": 100,
+            }, current_ts=110)
+            ready = self.invoke("GET", "/readyz")[0]
+            self.assertEqual(ready["last_realtime_success"], 100)
+            self.assertEqual(ready["last_realtime_report"], 110)
+
+    def test_status_reuses_counts_but_not_live_diagnostics(self):
+        first, _ = self.invoke("GET", "/api/status")
+        with mock.patch.object(server, "normalized_series_readiness", side_effect=AssertionError):
+            second, _ = self.invoke("GET", "/api/status")
+        self.assertEqual(first["counts_as_of"], second["counts_as_of"])
+
+    def test_active_notices_outlive_window_expire_and_cancel(self):
+        now = server.now_ts()
+        event = dict(source_id="operations_messages", starts_at=now - 26 * 3600,
+                     event_type="Watch", title="Weather", status="Active", severity="watch",
+                     dedupe_key="long")
+        server.ingest_events(server.get_db(), [
+            event, dict(event, dedupe_key="expired", ends_at=now),
+            dict(event, dedupe_key="tomorrow", starts_at=now + 86400),
+        ])
+        path = "/api/v1/events?active=1&limit=500"
+        body, headers = self.invoke("GET", path)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual([e["dedupe_key"] for e in body["events"]], ["long"])
+        history, _ = self.invoke("GET", f"/api/v1/events?since={now-86400}&until={now}")
+        self.assertEqual(history["count"], 0)
+        server.ingest_events(server.get_db(), [dict(event, status="Cancelled")])
+        self.assertEqual(self.invoke("GET", path)[0]["count"], 0)
+
+    def test_active_notices_ignore_archive_drills_and_separate_cancellations(self):
+        now = server.now_ts()
+        def notice(key, body, **fields):
+            return dict(source_id="operations_messages", dedupe_key=key,
+                        event_type="Operational Information", severity="warning",
+                        title=body, body=body, **{
+                            "status": "Active", "starts_at": now - 100000,
+                            "observed_at": now, **fields,
+                        })
+        server.ingest_events(server.get_db(), [
+            notice("old", "Archive", observed_at=now - 3600),
+            notice("test", "ERCOT Emergency Notification Test At 10:31"),
+            notice("end", "End of ERCOT Emergency Notification Test At 10:40"),
+            notice("watch", "Space weather warning"),
+            notice("cancel", "ERCOT has cancelled the following notice: Space weather warning",
+                   status="Cancelled", starts_at=now - 500),
+            notice("base", "ERCOT Emergency Base Points are Enabled"),
+            notice("disabled", "ERCOT Emergency Base Points are Disabled",
+                   status="Cancelled", starts_at=now - 500),
+            notice("reissue", "Space weather warning", starts_at=now - 10),
+            notice("valid", "Extended notice", ends_at=now + 900, observed_at=now - 3600),
+        ])
+        body, _ = self.invoke("GET", "/api/v1/events?active=1")
+        self.assertEqual([e["dedupe_key"] for e in body["events"]], ["reissue", "valid"])
+        self.assertEqual(self.invoke("GET", "/api/v1/events")[0]["count"], 9)
+
     def ingest_metric(self, metric, tags, points):
         conn = sqlite3.connect(server.DB_PATH)
         try:

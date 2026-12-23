@@ -1045,6 +1045,13 @@ export async function loadNetLoadDailyResource(
   );
 }
 
+export async function loadActiveEvents(): Promise<EventRecord[]> {
+  const response = await fetchJson<{ events: EventRecord[] }>("/api/v1/events?active=1&limit=500", {
+    method: "GET",
+  });
+  return response.events;
+}
+
 export async function loadEvents(time: TimeState, signal?: AbortSignal): Promise<EventRecord[]> {
   const params = new URLSearchParams({
     since: String(Math.round(time.start)),

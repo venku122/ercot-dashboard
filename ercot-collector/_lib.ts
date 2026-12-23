@@ -161,33 +161,18 @@ export async function fetch(
   input: string | URL | Request,
   init: RequestInit = {},
 ): Promise<Response> {
-  const timeoutMs = fetchTimeoutMs();
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(`timeout ${timeoutMs}ms`), timeoutMs);
-  const parentSignal = init.signal;
-  const abortFromParent = () => controller.abort(parentSignal?.reason);
-
-  if (parentSignal) {
-    if (parentSignal.aborted) {
-      abortFromParent();
-    } else {
-      parentSignal.addEventListener("abort", abortFromParent, { once: true });
-    }
+  // Fetch resolves on headers. Keep the deadline attached through body reads.
+  const deadline = AbortSignal.timeout(fetchTimeoutMs());
+  const parent = init.signal ?? (input instanceof Request ? input.signal : undefined);
+  const response = await instrumentedFetch(input, {
+    ...init,
+    signal: parent ? AbortSignal.any([parent, deadline]) : deadline,
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`source_http_${response.status}`);
   }
-
-  try {
-    const response = await instrumentedFetch(input, {
-      ...init,
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      throw new Error(`source_http_${response.status}`);
-    }
-    return response;
-  } finally {
-    clearTimeout(timeout);
-    parentSignal?.removeEventListener("abort", abortFromParent);
-  }
+  return response;
 }
 
 function getDatadog(): DatadogApi {
@@ -212,7 +197,8 @@ async function submitJson(endpoint: string, data: unknown) {
     },
     body: JSON.stringify(data),
   });
-  await response.body?.cancel();
+  // A partial response is not confirmation of delivery.
+  await response.arrayBuffer();
 }
 
 function jsonBytes(value: unknown): number {

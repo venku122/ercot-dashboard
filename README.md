@@ -110,3 +110,12 @@ https://github.com/venku122/ercot-dashboard
 ```
 
 The complete source inventory, exact current payload shapes, cadence, timestamp handling, DST behavior, and known limitations are maintained in [docs/ercot-sources.md](docs/ercot-sources.md).
+
+## Reliability checks
+
+- Receiver `GET /healthz` answers while the HTTP process is alive. `GET /readyz` uses a read-only, indexed SQLite lookup with a 75 ms lock timeout. A new database can accept writes before a collector has reported. Missing or unreadable storage returns 503. The Compose collector waits for receiver readiness.
+- `GET /api/status` is for diagnostics. The first request can still scan the history. Concurrent callers share a result and historical counts carry a `counts_as_of` timestamp with up to five minutes of reuse.
+- Collector `127.0.0.1:9091/healthz` reports a stalled core cycle or delivery after the longer of five minutes and three polling periods. Failed attempts do not advance the delivery clock. Core HTTP requests include the response body in the `FETCH_TIMEOUT_MS` deadline (default 30 seconds). The next scheduled success clears the stall.
+- Docker marks a failing container unhealthy. An unhealthy state alone does not trigger a restart. Check storage and the receiver first, then collector delivery and upstream freshness. Confirm both probes recover and successful timestamps advance.
+- The **ERCOT public heartbeat** workflow runs outside the host every 15 minutes, subject to Actions scheduling. It checks dashboard availability, the age of the health response, and all 11 core feeds. Three failed checks 30 seconds apart fail the run. Run `python3 scripts/check_ercot_health.py` or dispatch the workflow to verify recovery. GitHub notification settings control delivery. Check scheduled workflow status after repository inactivity.
+- `GET /api/v1/events?active=1` selects active alert records independently of the chart range. Open-ended operations notices must have been observed within 15 minutes. An explicit end time takes precedence. The headline ignores notification drills and recognizes same-key cancellations, exact ERCOT cancellation references and paired emergency base point deactivation. Other free-text changes require review. Chart history is preserved.

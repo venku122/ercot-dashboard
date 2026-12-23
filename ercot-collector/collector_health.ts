@@ -1,4 +1,4 @@
-export const COLLECTOR_RUNNERS = Object.freeze([
+const core = [
   "ercot_realtime",
   "ercot_ancillary",
   "ercot_eea",
@@ -10,6 +10,10 @@ export const COLLECTOR_RUNNERS = Object.freeze([
   "generation_outages",
   "operations_messages",
   "wind_solar",
+] as const;
+const CORE_RUNNERS = new Set<string>(core);
+export const COLLECTOR_RUNNERS = Object.freeze([
+  ...core,
   "forecast_publications",
   "renewable_publications",
   "regional_renewable_publications",
@@ -127,22 +131,21 @@ export async function superviseCollectorRunner(
 }
 
 export function collectorHealthSnapshot(at = now()) {
-  const runners = COLLECTOR_RUNNERS.map((name) => ({ ...states.get(name)! }));
-  const unhealthy = runners.some((runner) => {
-    if (!runner.enabled) return false;
-    if (runner.fatal_error_at !== null) return true;
-    if (runner.last_cycle_start === null)
-      return at - startedAt > Math.max(300, runner.cadence_seconds * 2);
-    const cycleTelemetryExists =
-      runner.last_upstream_success !== null ||
-      runner.last_upstream_failure !== null ||
-      runner.last_receiver_delivery_success !== null ||
-      runner.last_receiver_delivery_failure !== null;
-    return (
-      cycleTelemetryExists &&
-      at - runner.last_cycle_start > Math.max(300, runner.cadence_seconds * 3)
-    );
+  const runners = COLLECTOR_RUNNERS.map((name) => {
+    const runner = states.get(name)!;
+    // Optional publication jobs do not all emit per-cycle telemetry.
+    const monitored = runner.enabled && (CORE_RUNNERS.has(name) || name === "external_context");
+    const threshold = Math.max(300, runner.cadence_seconds * 3);
+    const cycle_stalled = monitored && at - (runner.last_cycle_start ?? startedAt) > threshold;
+    const delivery_stalled =
+      monitored && at - (runner.last_receiver_delivery_success ?? startedAt) > threshold;
+    return { ...runner, monitored, cycle_stalled, delivery_stalled };
   });
+  const unhealthy = runners.some(
+    (runner) =>
+      runner.enabled &&
+      (runner.fatal_error_at !== null || runner.cycle_stalled || runner.delivery_stalled),
+  );
   return {
     schema: 1,
     process_alive: true,
