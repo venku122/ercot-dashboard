@@ -65,6 +65,7 @@ ChartJs.register(
 );
 
 type Props = {
+  light?: boolean;
   chart: ChartDefinition;
   compare: CompareMode;
   events: EventRecord[];
@@ -162,6 +163,7 @@ function downloadCsv(chart: ChartDefinition, data: Map<string, LoadedSeries>) {
 }
 
 export function ChartCard({
+  light = false,
   chart,
   compare,
   events,
@@ -330,7 +332,7 @@ export function ChartCard({
       line.style.left = `${x}px`;
       line.style.top = `${area.top}px`;
       line.style.height = `${area.height}px`;
-      line.style.background = isPinned ? "#fbbf24" : "#cbd5e1";
+      line.style.background = isPinned ? "#d97706" : light ? "#475569" : "#cbd5e1";
     };
     const handlePointerDown = (event: PointerEvent) => {
       if (!dynamic.current.interactionPolicy.cursorPin) return;
@@ -545,12 +547,12 @@ export function ChartCard({
                 }).format(Number(value));
               },
               autoSkip: true,
-              color: "#aebdd0",
+              color: light ? "#455775" : "#aebdd0",
               maxRotation: 0,
               maxTicksLimit: mobile ? 3 : presentation === "featured" ? 7 : 6,
               sampleSize: 8,
             },
-            grid: { color: "rgba(148, 163, 184, 0.08)" },
+            grid: { color: light ? "#dfe6ed" : "rgba(148, 163, 184, 0.11)" },
           },
           y: {
             ...(chart.id === "frequency" ? { suggestedMin: 59.95, suggestedMax: 60.05 } : {}),
@@ -580,10 +582,10 @@ export function ChartCard({
                 }
               : {}),
             ticks: {
-              color: "#94a3b8",
+              color: light ? "#455775" : "#94a3b8",
               callback: (value) => formatValue(Number(value), chart.unit),
             },
-            grid: { color: "rgba(148, 163, 184, 0.08)" },
+            grid: { color: light ? "#dfe6ed" : "rgba(148, 163, 184, 0.11)" },
           },
         },
       },
@@ -619,7 +621,7 @@ export function ChartCard({
       chartRef.current = null;
       delete canvas.dataset["chartReady"];
     };
-  }, [chart, hasData, mounted]);
+  }, [chart, hasData, mounted, light]);
 
   useEffect(() => {
     const instance = chartRef.current;
@@ -767,7 +769,17 @@ export function ChartCard({
           <span
             className={`legend-swatch ${series.lineStyle === "dashed" ? "legend-swatch-dashed" : ""}`}
           />
-          {series.label}
+          {mobile &&
+          presentation === "overview" &&
+          !inspect &&
+          !expanded &&
+          chart.id === "supply-demand"
+            ? series.id === "demand"
+              ? "Demand"
+              : series.id === "forecast-demand"
+                ? "Forecast"
+                : "Capacity"
+            : series.label}
         </span>
         {!expanded ? legendValue : null}
       </button>

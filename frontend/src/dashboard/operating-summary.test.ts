@@ -49,11 +49,48 @@ function event(severity: string): EventRecord {
 }
 
 describe("operating summary", () => {
+  const healthy = ["ercot_eea", "ercot_realtime", "operations_messages", "supply_demand"].map(
+    (id) => source(id, "healthy"),
+  );
+  it("expires a frozen batch independently of the newest timestamp", () => {
+    expect(
+      buildOperatingSummary({
+        events: [],
+        latest: latest(),
+        now: now + 7200,
+        requestFailed: false,
+        sources: healthy,
+      }),
+    ).toMatchObject({ operatingState: "unavailable", coreDataState: "limited" });
+  });
+  it("does not claim current coverage when monitoring fails or disappears", () => {
+    for (const sources of [[], healthy])
+      expect(
+        buildOperatingSummary({
+          events: [],
+          latest: latest(),
+          now,
+          requestFailed: sources.length > 0,
+          sources,
+        }).coreDataState,
+      ).toBe("limited");
+  });
+  it("ignores ended notices", () => {
+    expect(
+      buildOperatingSummary({
+        events: [{ ...event("warning"), ends_at: now - 1 }],
+        latest: latest(),
+        now,
+        requestFailed: false,
+        sources: healthy,
+      }).operatingState,
+    ).toBe("clear");
+  });
   it.each([
     [0, "clear", "No active ERCOT emergency"],
-    [1, "watch", "ERCOT grid watch active"],
-    [2, "watch", "ERCOT grid watch active"],
-    [3, "emergency", "ERCOT emergency conditions active"],
+    [1, "emergency", "ERCOT Energy Emergency Alert level 1"],
+    [2, "emergency", "ERCOT Energy Emergency Alert level 2"],
+    [3, "emergency", "ERCOT Energy Emergency Alert level 3"],
   ] as const)("maps EEA level %i to %s", (eea, operatingState, operatingLabel) => {
     expect(
       buildOperatingSummary({
@@ -85,7 +122,7 @@ describe("operating summary", () => {
         latest: latest(0),
         now,
         requestFailed: false,
-        sources: [source("energy_storage", "failed"), source("fuel_mix", "stale")],
+        sources: [...healthy, source("energy_storage", "failed"), source("fuel_mix", "stale")],
       }),
     ).toMatchObject({
       coreDataState: "current",
