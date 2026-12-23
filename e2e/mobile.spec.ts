@@ -591,10 +591,14 @@ test("mobile visual evidence states @mobile-vri", async ({ page }) => {
   await supplyDemand.locator(".chart-interpretation summary").click();
   await expect.soft(supplyDemand).toHaveScreenshot("mobile-chart-interpretation.png");
   await page.keyboard.press("Escape");
-  await expect(
-    page.getByText("Calculated grid insights and formulas", { exact: true }),
-  ).toBeVisible();
-  await page.getByText("Calculated grid insights and formulas", { exact: true }).click();
+  const insights = page.getByText("Calculated grid insights and formulas", { exact: true });
+  // Settle the lazy charts above this disclosure before WebKit places the tap.
+  await insights.scrollIntoViewIfNeeded();
+  await expect(page.locator('[data-chart-id="storage"] canvas')).toHaveAttribute(
+    "data-chart-ready",
+    "true",
+  );
+  await insights.click();
   const derivedMetrics = page.getByLabel("Derived grid metrics");
   await expect(derivedMetrics).toBeVisible();
   await derivedMetrics.scrollIntoViewIfNeeded();

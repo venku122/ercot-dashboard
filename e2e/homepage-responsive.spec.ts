@@ -31,7 +31,21 @@ for (const width of [320, 390, 512, 700, 834]) {
         .evaluateAll((elements) =>
           elements.map((element) => element.getBoundingClientRect().toJSON()),
         );
-      for (const row of rows) expect(row.width).toBeGreaterThan(width - 60);
+      const legend = await card.locator(".series-legend").boundingBox();
+      expect(legend!.width).toBeGreaterThan(width - 60);
+      expect(rows).toHaveLength(3);
+      for (const [index, row] of rows.entries()) {
+        expect(row.width).toBeCloseTo(legend!.width / 3, 0);
+        expect(row.x).toBeCloseTo(legend!.x + (index * legend!.width) / 3, 0);
+        expect(row.y).toBeCloseTo(legend!.y, 0);
+      }
+      expect(
+        await card
+          .locator(".legend-row")
+          .evaluateAll((buttons) =>
+            buttons.every((button) => button.scrollWidth <= button.clientWidth + 1),
+          ),
+      ).toBe(true);
     }
     await page
       .getByRole("combobox", { name: "History point", exact: true })
