@@ -945,3 +945,45 @@ body:has([data-overview-theme="light"]) {
     font-size: 9.8px;
   }
 }
+
+/* Reserve space during code splitting and data delivery. The loaded cards
+   continue to size themselves to their content, including zoomed text. */
+.overview-group .chart-card-lazy {
+  min-height: calc(clamp(220px, 17vw, 280px) + 9.5rem);
+}
+.overview-group :is(.homepage-frequency, .homepage-generation) .chart-card-lazy {
+  min-height: 24rem;
+}
+.overview-group .legend-reservation {
+  order: -1;
+  min-height: 2rem;
+}
+@media (max-width: 767px) {
+  .overview-group .chart-card-lazy {
+    min-height: 26rem;
+  }
+}
+
+/* Keep disclosure targets clear of the sticky phone navigation when a
+   browser or assistive technology scrolls them into view. */
+@media (max-width: 767px) {
+  :is(.derived-insights-section, .grid-health-details, .compact-alerts) > summary {
+    scroll-margin-block: 6rem calc(7rem + env(safe-area-inset-bottom));
+  }
+}
+
+/* Offscreen charts gain a table disclosure when data arrives. Keep the
+   following controls in place even when the first scroll jumps over charts. */
+.overview-group .table-reservation {
+  order: 2;
+  min-height: 1rem;
+}
+@media (max-width: 767px) {
+  .overview-group .table-reservation,
+  .overview-group .legend-reservation {
+    min-height: 44px;
+  }
+  .overview-group :is([data-chart-id="storage"], [data-chart-id="fuel-mix"]) .legend-reservation {
+    min-height: 88px;
+  }
+}

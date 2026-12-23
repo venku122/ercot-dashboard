@@ -160,7 +160,7 @@ jobs:
       - name: Verify browser performance budgets
         run: >-
           pnpm exec playwright test e2e/dashboard.spec.ts
-          --grep "lazy mounting, browser long tasks, and heap remain bounded"
+          --grep "lazy mounting, browser long tasks, and heap remain bounded|overview performance budgets"
       - if: ${{ failure() }}
         uses: actions/upload-artifact@v6
         with:

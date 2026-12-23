@@ -1,3 +1,4 @@
+import { startRangeMeasurement } from "./dashboard/performance";
 import { chartMarkers } from "./dashboard/operations-timeline";
 import {
   lazy,
@@ -702,6 +703,7 @@ export function App() {
     statusEvents,
     trendBaselines,
   } = useOverviewData({
+    weatherEnabled: selectedView === "weather",
     enabled: !["outlook", "texas-grid", "external-context"].includes(selectedView),
     eventsEnabled: state.events,
     overviewQueries,
@@ -723,10 +725,10 @@ export function App() {
   }, [isMobile]);
 
   useEffect(() => {
-    const interval = window.setInterval(() => {
-      setClockMs(Date.now());
-    }, 30_000);
-    const refreshClock = () => setClockMs(Date.now());
+    const refreshClock = () => {
+      if (!document.hidden) setClockMs(Date.now());
+    };
+    const interval = window.setInterval(refreshClock, 30_000);
     document.addEventListener("visibilitychange", refreshClock);
     return () => {
       window.clearInterval(interval);
@@ -1162,12 +1164,13 @@ export function App() {
             aria-pressed={
               resolvedTime.mode === "live" && resolvedTime.rangeSeconds === p.durationMs / 1000
             }
-            onClick={() =>
+            onClick={() => {
+              startRangeMeasurement();
               setState((current) => ({
                 ...current,
                 time: createRelativeRange(p.durationMs, p.id, current.time.timezone),
-              }))
-            }
+              }));
+            }}
           >
             {p.durationMs / 3600000}h
           </button>
@@ -1180,7 +1183,11 @@ export function App() {
     presentation: "featured" | "standard" | "overview" = "standard",
   ) => (
     <Suspense
-      fallback={<article className="chart-card chart-card-lazy">Loading chart workspace…</article>}
+      fallback={
+        <article className="chart-card chart-card-lazy" data-placeholder={chart.id}>
+          Loading chart workspace…
+        </article>
+      }
       key={chart.id}
     >
       <ChartCard

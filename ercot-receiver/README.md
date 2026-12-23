@@ -119,3 +119,10 @@ pnpm run build
 ```
 
 The production image builds the React frontend during the receiver Docker build, then serves the resulting static assets from `/app/web` with the existing Python server.
+
+## Dashboard performance
+
+- `POST /api/series/batch` accepts an optional top-level `blocks: 1`. Eligible live 1,200-point queries (up to 32 days, no explicit rollup or seasonality) return an ordered block manifest. Supply the previous IDs per selector in `known`. Retain only blocks present in the new manifest, resolve omitted point arrays by ID, concatenate, then exclude zero-based indexes in `omitted` to apply the final point cap. Other requests retain the complete points shape. Native summaries include trapezoidal energy across block boundaries. Ingest invalidates intersecting blocks, including older corrections.
+- `GET /api/v2/history/{series}/{span}.{start}.{lod}~...` groups up to eight contiguous catalog tiles. Always resolve the non-cacheable redirect to the content-addressed gzip response. The browser decodes the JSON array. HTTP 409 means the version changed. Refresh the manifest or use individual tiles. Only versioned responses are immutable. The dashboard retains grouped results for 30 seconds. No zone-wide cache override is required.
+- `CACHE_MAX_ENTRIES` defaults to 1,024. History, live blocks and other requests share space with proportional eviction budgets of 40%, 45% and 15%. Per-pool counters and the separate diagnostic snapshot are available from `GET /api/status`.
+- The dashboard can send a small same-origin observation when first hidden. It honors Do Not Track and Global Privacy Control. Only in-memory histograms by viewport class and starting range are kept by the application, without a user or session ID. Measurements include supply readiness, quick-range response, observed paint, maximum interaction duration and summed layout shift in thousandths. These are diagnostic approximations and do not represent field INP or standardized CLS. Treat anonymous aggregates as untrusted. They reset on restart.

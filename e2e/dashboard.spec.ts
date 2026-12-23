@@ -966,6 +966,7 @@ test("lazy mounting, browser long tasks, and heap remain bounded", async ({ page
   await installApi(page);
   const session = await page.context().newCDPSession(page);
   await session.send("Performance.enable");
+  const navigationStarted = performance.now();
   await page.goto("/");
   await expect.poll(() => page.locator("[data-chart-id]").count()).toBe(6);
   // Measure the settled plot layout, not the shorter first-sample placeholders.
@@ -985,6 +986,20 @@ test("lazy mounting, browser long tasks, and heap remain bounded", async ({ page
   await expect(page.getByRole("button", { name: "More views" })).toBeVisible();
   expect(initiallyMounted).toBeLessThanOrEqual(5);
   expect(initiallyVisible).toBeLessThanOrEqual(4);
+  await expect(page.locator(".accessible-data tbody")).toHaveCount(0);
+  const performanceSample = await page.evaluate(() => ({
+    requests: performance.getEntriesByType("resource").filter((row) => row.name.includes("/api/"))
+      .length,
+    bytes: (performance.getEntriesByType("resource") as PerformanceResourceTiming[]).reduce(
+      (sum, r) => sum + r.decodedBodySize,
+      0,
+    ),
+    dom: document.querySelectorAll("*").length,
+  }));
+  expect(performance.now() - navigationStarted).toBeLessThan(4000);
+  expect(performanceSample.requests).toBeLessThan(20);
+  expect(performanceSample.bytes).toBeLessThan(2000000);
+  expect(performanceSample.dom).toBeLessThan(2400);
   const heapBefore = await session.send("Performance.getMetrics");
   await page.getByRole("button", { name: "Market view" }).click();
   await page.locator('[data-chart-id="pricing"]').scrollIntoViewIfNeeded();
@@ -1229,4 +1244,45 @@ test("visual regression analytical dashboard", async ({ page }) => {
   await expect(page.locator(".chart-placeholder")).toHaveCount(0);
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(page).toHaveScreenshot("analytical-dashboard.png", { fullPage: true });
+});
+
+test("overview performance budgets cover layout, keyboard tables and range updates", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    let total = 0;
+    new PerformanceObserver((list) => {
+      for (const row of list.getEntries()) {
+        const shift = row as PerformanceEntry & { value: number; hadRecentInput: boolean };
+        if (!shift.hadRecentInput) total += shift.value;
+      }
+    }).observe({ type: "layout-shift", buffered: true });
+    Object.defineProperty(window, "__ercotShift", { get: () => total });
+  });
+  await installApi(page);
+  await page.goto("/");
+  const card = page.locator('[data-chart-id="supply-demand"]');
+  await expect(card.locator("canvas")).toHaveAttribute("data-chart-ready", "true");
+  await expect(page.locator("main")).toHaveAttribute("aria-busy", "false");
+  expect(await page.evaluate<number>("window.__ercotShift")).toBeLessThan(0.1);
+  const summary = card.locator(".accessible-data summary");
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  await expect(card.locator("tbody tr").first()).toBeVisible();
+  await summary.press("Enter");
+  await expect(card.locator(".accessible-data tbody")).toHaveCount(0);
+  const started = performance.now();
+  const next = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/series/batch") &&
+      response.request().postData()?.includes("supply-demand:demand:current") === true,
+  );
+  await page
+    .getByRole("group", { name: "Quick time ranges" })
+    .getByRole("button", { name: "6h" })
+    .click();
+  await next;
+  await expect(page.locator("main")).toHaveAttribute("aria-busy", "false");
+  await expect(card.locator("canvas")).toHaveAttribute("data-chart-ready", "true");
+  expect(performance.now() - started).toBeLessThan(2000);
 });

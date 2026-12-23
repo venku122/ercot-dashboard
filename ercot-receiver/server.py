@@ -19,6 +19,7 @@ from typing import cast
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
+import dashboard_performance as performance
 from tile_aggregates import (
     aggregate_points,
     deserialize_aggregate,
@@ -124,7 +125,7 @@ DB_PATH = os.path.join(BASE_DIR, "data", "metrics.db")
 WEB_DIR = os.path.join(BASE_DIR, "web")
 API_KEY = os.environ.get("METRICS_API_KEY")
 CACHE_TTL_SECONDS = int(os.environ.get("CACHE_TTL_SECONDS", "10"))
-CACHE_MAX_ENTRIES = int(os.environ.get("CACHE_MAX_ENTRIES", "512"))
+CACHE_MAX_ENTRIES = int(os.environ.get("CACHE_MAX_ENTRIES", "1024"))
 CACHE_CONTROL_MAX_AGE = int(os.environ.get("CACHE_CONTROL_MAX_AGE", "30"))
 SEALED_HISTORY_AGE_SECONDS = int(os.environ.get("SEALED_HISTORY_AGE_SECONDS", "86400"))
 SEALED_CACHE_TTL_SECONDS = int(os.environ.get("SEALED_CACHE_TTL_SECONDS", "86400"))
@@ -271,6 +272,18 @@ def tile_metrics_snapshot(app):
         current.setdefault(key, 0.0)
     return current
 TILE_SERIES_CATALOG = (
+    {
+        "key": "reserves.prc",
+        "metric": "ercot_ancillary.prc",
+        "tags": ["group:ercotWidePhysicalResponsiveCapabilityGroup"],
+        "native_interval_seconds": 300,
+        "supported_lods": ["native", "5m", "15m", "1h"],
+        "rollup": None,
+        "unit": "MW",
+        "statistic_policy": "power",
+        "source": "ercot_ancillary",
+        "match": "exact",
+    },
     {
         "key": "supply-demand.demand",
         "metric": "ercot.supply_demand.demand_mw",
@@ -859,7 +872,7 @@ def normalized_series_readiness(conn: sqlite3.Connection):
     )
     blocked = []
     payload_builder = globals().get("tile_catalog_payload")
-    if callable(payload_builder):
+    if unassigned and callable(payload_builder):
         required_metrics = sorted(
             {
                 selector["metric"]
@@ -2245,20 +2258,57 @@ class Cache:
         self.hits = 0
         self.misses = 0
         self.generation = 0
+        self.counters = Counter()
+        self.pools = {name: OrderedDict() for name in ("history", "live", "other")}
+        self.diagnostics = performance.Diagnostics()
+
+    @staticmethod
+    def _pool(key):
+        if key.startswith("plot:"):
+            return "live"
+        if key.startswith(("tile:", "bundle:", "series_chunk:", "chunk:")):
+            return "history"
+        return "other"
+
+    def _touch(self, key):
+        self.data.move_to_end(key)
+        pool = self.pools[self._pool(key)]
+        pool[key] = None
+        pool.move_to_end(key)
+
+    def _drop(self, key):
+        del self.data[key]
+        self.pools[self._pool(key)].pop(key, None)
+
+    def _trim(self):
+        # Each pool can borrow unused capacity. Evict from the pool furthest
+        # over its proportional budget without scanning every entry.
+        if len(self.data) <= self.max_entries:
+            return
+        if self.max_entries < 16:
+            self._drop(next(iter(self.data)))
+            return
+        weights = {"history": 0.40, "live": 0.45, "other": 0.15}
+        pool = max(weights, key=lambda name: len(self.pools[name]) / weights[name])
+        self._drop(next(iter(self.pools[pool])))
+        self.counters[pool + "_evictions"] += 1
 
     def get(self, key):
         now = time.time()
         with self.lock:
             entry = self.data.get(key)
             if not entry:
+                self.counters[self._pool(key) + "_misses"] += 1
                 self.misses += 1
                 return None
             expires_at, value, _dependencies, _ranges, _category = entry
             if expires_at < now:
-                del self.data[key]
+                self._drop(key)
+                self.counters[self._pool(key) + "_misses"] += 1
                 self.misses += 1
                 return None
-            self.data.move_to_end(key)
+            self._touch(key)
+            self.counters[self._pool(key) + "_hits"] += 1
             self.hits += 1
             return value
 
@@ -2280,9 +2330,8 @@ class Cache:
                 dict(ranges or {}),
                 category,
             )
-            self.data.move_to_end(key)
-            while len(self.data) > self.max_entries:
-                self.data.popitem(last=False)
+            self._touch(key)
+            self._trim()
 
     def snapshot_generation(self):
         with self.lock:
@@ -2309,9 +2358,8 @@ class Cache:
                 dict(ranges or {}),
                 category,
             )
-            self.data.move_to_end(key)
-            while len(self.data) > self.max_entries:
-                self.data.popitem(last=False)
+            self._touch(key)
+            self._trim()
             return True
 
     def invalidate(self, dependencies):
@@ -2326,7 +2374,7 @@ class Cache:
                 if targets.intersection(entry_dependencies)
             ]
             for key in keys:
-                del self.data[key]
+                self._drop(key)
 
     def invalidate_changes(self, changes):
         if not changes:
@@ -2356,7 +2404,7 @@ class Cache:
                     if _category.startswith("tile:"):
                         tile_keys.append(key)
             for key in keys:
-                del self.data[key]
+                self._drop(key)
             return {"entries": len(keys), "tile_entries": len(tile_keys)}
 
     def stats(self):
@@ -2367,6 +2415,7 @@ class Cache:
                 "max_entries": self.max_entries,
                 "hits": self.hits,
                 "misses": self.misses,
+                "pools": dict(self.counters),
                 "hit_ratio": self.hits / total if total else 0.0,
                 "categories": dict(Counter(entry[4] for entry in self.data.values())),
                 "generation": self.generation,
@@ -2912,6 +2961,14 @@ class Handler(BaseHTTPRequestHandler):
         return payload
 
     def do_POST(self):
+        if self.path == "/api/v1/performance":
+            if not self._rate_limit("browser_perf", RATE_LIMIT_STATUS_RPM):
+                return
+            payload = self._read_json_or_error(512)
+            if payload is not None:
+                ok = self._app_server().cache.diagnostics.record(payload)
+                self._send_json(200 if ok else 400, {"accepted": ok}, cache_control="no-store")
+            return
         if self.path == "/api/external-context/source-attempt":
             if not self._rate_limit("external_context_attempt", RATE_LIMIT_INGEST_RPM):
                 return
@@ -3579,114 +3636,21 @@ class Handler(BaseHTTPRequestHandler):
             if len(queries) > MAX_BATCH_QUERIES:
                 self._send_json(400, {"error": "too_many_queries"}, cache_control="no-store")
                 return
-            cache_key = self._cache_key("series_batch", payload)
-            cached = self._app_server().cache.get(cache_key)
-            if cached is not None:
-                self._send_json(
-                    200,
-                    cached,
-                    cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}",
-                )
+            app = self._app_server()
+            if payload.get("blocks") == 1:
+                result, _ = self._series_batch(payload, queries)
+                self._send_json(200, result, cache_control="no-store")
                 return
-
-            conn = get_db()
-            result = []
-            dependencies = set()
-            for entry in queries:
-                if not isinstance(entry, dict):
-                    result.append({"id": None, "error": "invalid_query"})
-                    continue
-                metric = entry.get("metric")
-                if not metric:
-                    result.append({"id": entry.get("id"), "error": "missing_metric"})
-                    continue
-                tags = normalize_tags(entry.get("tags") or [])
-                since = parse_timestamp(entry.get("since"))
-                stats_since = parse_timestamp(entry.get("stats_since"))
-                until = parse_timestamp(entry.get("until"))
-                dependencies.add(metric)
-                try:
-                    aggregation = entry.get("aggregation") or "average"
-                    if aggregation not in ("average", "minmax"):
-                        raise ValueError("invalid_aggregation")
-                    rollup = entry.get("rollup")
-                    if rollup not in (None, "sum"):
-                        raise ValueError("invalid_rollup")
-                    max_points = validate_max_points(entry.get("max_points"))
-                    bucket_seconds, seasonal_period = self._series_params(entry)
-                    since, until = normalize_query_window(
-                        since, until, max_points, bucket_seconds
-                    )
-                    stats_since, _stats_until = normalize_query_window(
-                        stats_since if stats_since is not None else since,
-                        until,
-                        max_points,
-                        bucket_seconds,
-                    )
-                except ValueError as exc:
-                    result.append(
-                        {"id": entry.get("id"), "metric": metric, "error": str(exc)}
-                    )
-                    continue
-                query_bucket_seconds = self._query_bucket_seconds(
-                    since, until, max_points, bucket_seconds, aggregation
-                )
-                points = self._series_query(
-                    conn,
-                    metric,
-                    since,
-                    until,
-                    tags,
-                    query_bucket_seconds,
-                    aggregation,
-                    rollup,
-                )
-                points = transform_series(
-                    points,
-                    bucket_seconds=(
-                        bucket_seconds
-                        if query_bucket_seconds is None or seasonal_period is not None
-                        else None
-                    ),
-                    seasonal_period=seasonal_period,
-                )
-                if max_points and query_bucket_seconds is None:
-                    points = downsample_minmax(points, max_points)
-                elif max_points and len(points) > max_points:
-                    points = downsample_minmax(points, max_points)
-                stats = self._series_statistics(
-                    conn, metric, stats_since, until, tags, rollup
-                )
-                result.append(
-                    {
-                        "id": entry.get("id"),
-                        "metric": metric,
-                        "points": points,
-                        "meta": {
-                            "since": since,
-                            "until": until,
-                            "max_points": max_points,
-                            "bucket_seconds": query_bucket_seconds,
-                            "aggregation": aggregation,
-                            "rollup": rollup,
-                            "stats": stats,
-                            "partial_current_bucket": bool(
-                                query_bucket_seconds
-                                and (
-                                    until is None
-                                    or until >= now_ts() - query_bucket_seconds
-                                )
-                            ),
-                        },
-                    }
-                )
-            payload_out = {"series": result}
-            self._app_server().cache.set(cache_key, payload_out, dependencies)
-            self._send_json(
-                200,
-                payload_out,
-                cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}",
-            )
+            key = self._cache_key("series_batch", payload)
+            generation = app.cache.snapshot_generation()
+            def build():
+                result = app.cache.get(key)
+                if result is None:
+                    result, dependencies = self._series_batch(payload, queries)
+                    app.cache.set_if_generation(key, result, generation, dependencies)
+                return result
+            result, _ = app.singleflight.do((key, generation), build)
+            self._send_json(200, result, cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}")
             return
 
         if self.path == "/api/latest/batch":
@@ -3708,55 +3672,171 @@ class Handler(BaseHTTPRequestHandler):
             if len(queries) > MAX_BATCH_QUERIES:
                 self._send_json(400, {"error": "too_many_queries"}, cache_control="no-store")
                 return
-            cache_key = self._cache_key("latest_batch", payload)
-            cached = self._app_server().cache.get(cache_key)
-            if cached is not None:
-                self._send_json(
-                    200,
-                    cached,
-                    cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}",
-                )
-                return
-
-            conn = get_db()
-            result = []
-            dependencies = set()
-            for entry in queries:
-                if not isinstance(entry, dict):
-                    result.append({"id": None, "error": "invalid_query"})
-                    continue
-                metric = entry.get("metric")
-                if not metric:
-                    result.append({"id": entry.get("id"), "error": "missing_metric"})
-                    continue
-                dependencies.add(metric)
-                tags = normalize_tags(entry.get("tags") or [])
-                point = self._latest_query(conn, metric, tags)
-                result.append(
-                    {
-                        "id": entry.get("id"),
-                        "metric": metric,
-                        "point": point,
-                        "meta": {
-                            "age_seconds": max(0, now_ts() - point["ts"])
-                            if point
-                            else None
-                        },
-                    }
-                )
-            payload_out = {"latest": result}
-            self._app_server().cache.set(cache_key, payload_out, dependencies)
-            self._send_json(
-                200,
-                payload_out,
-                cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}",
-            )
+            app = self._app_server()
+            key = self._cache_key("latest_batch", payload)
+            generation = app.cache.snapshot_generation()
+            def latest():
+                cached = app.cache.get(key)
+                if cached is not None:
+                    return cached
+                conn = get_db()
+                result = []
+                dependencies = set()
+                for entry in queries:
+                    if not isinstance(entry, dict):
+                        result.append({"id": None, "error": "invalid_query"})
+                        continue
+                    metric = entry.get("metric")
+                    if not metric:
+                        result.append({"id": entry.get("id"), "error": "missing_metric"})
+                        continue
+                    dependencies.add(metric)
+                    tags = normalize_tags(entry.get("tags") or [])
+                    point = self._latest_query(conn, metric, tags)
+                    result.append(
+                        {
+                            "id": entry.get("id"),
+                            "metric": metric,
+                            "point": point,
+                            "meta": {
+                                "age_seconds": max(0, now_ts() - point["ts"])
+                                if point
+                                else None
+                            },
+                        }
+                    )
+                payload_out = {"latest": result}
+                app.cache.set_if_generation(key, payload_out, generation, dependencies)
+                return payload_out
+            result, _ = app.singleflight.do((key, generation), latest)
+            self._send_json(200, result, cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}")
             return
 
         self._send_json(404, {"error": "not_found"}, cache_control="no-store")
 
+    def _series_batch(self, payload, queries):
+        conn = get_db()
+        result = []
+        dependencies = set()
+        for entry in queries:
+            if not isinstance(entry, dict):
+                result.append({"id": None, "error": "invalid_query"})
+                continue
+            metric = entry.get("metric")
+            if not metric:
+                result.append({"id": entry.get("id"), "error": "missing_metric"})
+                continue
+            tags = normalize_tags(entry.get("tags") or [])
+            since = parse_timestamp(entry.get("since"))
+            stats_since = parse_timestamp(entry.get("stats_since"))
+            until = parse_timestamp(entry.get("until"))
+            dependencies.add(metric)
+            try:
+                aggregation = entry.get("aggregation") or "average"
+                if aggregation not in ("average", "minmax"):
+                    raise ValueError("invalid_aggregation")
+                rollup = entry.get("rollup")
+                if rollup not in (None, "sum"):
+                    raise ValueError("invalid_rollup")
+                max_points = validate_max_points(entry.get("max_points"))
+                bucket_seconds, seasonal_period = self._series_params(entry)
+                since, until = normalize_query_window(
+                    since, until, max_points, bucket_seconds
+                )
+                stats_since, _stats_until = normalize_query_window(
+                    stats_since if stats_since is not None else since,
+                    until,
+                    max_points,
+                    bucket_seconds,
+                )
+            except ValueError as exc:
+                result.append(
+                    {"id": entry.get("id"), "metric": metric, "error": str(exc)}
+                )
+                continue
+            query_bucket_seconds = self._query_bucket_seconds(
+                since, until, max_points, bucket_seconds, aggregation
+            )
+            if (payload.get("blocks") == 1 and max_points == 1200
+                    and bucket_seconds is None and seasonal_period is None
+                    and not rollup and stats_since == since and query_bucket_seconds
+                    and 0 <= since < until and until - since <= 32 * 86400):
+                blocks, stats, omitted = performance.live_window(
+                    self._app_server(),
+                    lambda left, right: self._series_query(conn, metric, left, right, tags),
+                    series_statistics, metric, tags, since, until, query_bucket_seconds,
+                    aggregation, entry.get("known"), downsample_minmax,
+                )
+                result.append({"id": entry.get("id"), "metric": metric, "blocks": blocks, "omitted": omitted,
+                    "meta": {"since": since, "until": until, "max_points": max_points,
+                             "bucket_seconds": query_bucket_seconds, "aggregation": aggregation,
+                             "rollup": rollup, "stats": stats,
+                             "partial_current_bucket": until >= now_ts() - query_bucket_seconds}})
+                continue
+            points = self._series_query(
+                conn,
+                metric,
+                since,
+                until,
+                tags,
+                query_bucket_seconds,
+                aggregation,
+                rollup,
+            )
+            native_stats = (series_statistics(points) if query_bucket_seconds is None
+                            and stats_since == since else None)
+            points = transform_series(
+                points,
+                bucket_seconds=(
+                    bucket_seconds
+                    if query_bucket_seconds is None or seasonal_period is not None
+                    else None
+                ),
+                seasonal_period=seasonal_period,
+            )
+            if max_points and query_bucket_seconds is None:
+                points = downsample_minmax(points, max_points)
+            elif max_points and len(points) > max_points:
+                points = downsample_minmax(points, max_points)
+            stats = native_stats or self._series_statistics(
+                conn, metric, stats_since, until, tags, rollup
+            )
+            result.append(
+                {
+                    "id": entry.get("id"),
+                    "metric": metric,
+                    "points": points,
+                    "meta": {
+                        "since": since,
+                        "until": until,
+                        "max_points": max_points,
+                        "bucket_seconds": query_bucket_seconds,
+                        "aggregation": aggregation,
+                        "rollup": rollup,
+                        "stats": stats,
+                        "partial_current_bucket": bool(
+                            query_bucket_seconds
+                            and (
+                                until is None
+                                or until >= now_ts() - query_bucket_seconds
+                            )
+                        ),
+                    },
+                }
+            )
+        payload_out = {"series": result}
+        return payload_out, dependencies
+
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path.startswith("/api/v2/history/"):
+            if not self._rate_limit("history_bundle", RATE_LIMIT_SERIES_RPM):
+                return
+            try:
+                performance.bundle(self, parsed, TILE_CATALOG_BY_KEY, TILE_SPANS)
+            except TileBackfillIncomplete:
+                self._send_json(503, {"error": "tile_series_backfill_incomplete"}, cache_control="no-store")
+            return
         if parsed.path == "/healthz":
             self._send_json(200, {"alive": True}, cache_control="no-store")
             return
@@ -5509,21 +5589,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self._rate_limit("status", RATE_LIMIT_STATUS_RPM):
                 return
             app = self._app_server()
-            # Historical counts are diagnostic only. Coalesce concurrent refreshes.
-            def counts():
-                cached = app.cache.get("status-counts")
-                if cached is not None:
-                    return cached
-                conn = get_db()
-                value = {
-                    "rows": conn.execute("SELECT COUNT(*) FROM metrics").fetchone()[0],
-                    "normalized_series": normalized_series_readiness(conn),
-                    "counts_as_of": now_ts(),
-                }
-                app.cache.set("status-counts", value, ttl_seconds=300)
-                return value
-
-            snapshot, _ = app.singleflight.do("status-counts", counts)
+            snapshot = app.cache.diagnostics.read(diagnostic_counts)
             self._send_json(
                 200,
                 {
@@ -5730,6 +5796,17 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
 
+def diagnostic_counts():
+    with closing(sqlite3.connect(Path(DB_PATH).resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+        start = time.monotonic()
+        rows = conn.execute("SELECT COUNT(*) FROM metrics").fetchone()[0]
+        counted = time.monotonic()
+        readiness = normalized_series_readiness(conn)
+        return {"rows": rows, "normalized_series": readiness, "counts_as_of": now_ts(),
+                "count_ms": round((counted - start) * 1000),
+                "coverage_ms": round((time.monotonic() - counted) * 1000)}
+
+
 class Server(ThreadingHTTPServer):
     def __init__(self, addr):
         super().__init__(addr, Handler)
@@ -5742,6 +5819,7 @@ class Server(ThreadingHTTPServer):
         self.cache_metrics_lock = threading.Lock()
         self.limiter = RateLimiter()
         self.singleflight = SingleFlight()
+        self.cache.diagnostics.read(diagnostic_counts)
 
 
 if __name__ == "__main__":

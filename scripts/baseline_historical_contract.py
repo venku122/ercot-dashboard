@@ -343,6 +343,7 @@ def benchmark_app(server, *, cache_entries: int = 512):
         (),
         {
             "cache": server.Cache(3600, max_entries=cache_entries),
+            "singleflight": server.SingleFlight(),
             "cache_metrics": defaultdict(float),
             "limiter": BenchmarkLimiter(),
         },
