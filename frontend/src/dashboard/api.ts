@@ -597,7 +597,8 @@ async function loadFixedSeriesFromTiles(
         last.requests.push(request);
       else groups.push({ entry, requests: [request] });
     }
-    await mapWithConcurrency(groups, 6, async ({ entry, requests }) => {
+    // The first overview batch fits in the same eight slots as individual tiles.
+    await mapWithConcurrency(groups, 8, async ({ entry, requests }) => {
       if (requests.length < 2) return;
       const path =
         "/api/v2/history/" +
@@ -682,6 +683,7 @@ async function loadFixedSeriesFromTiles(
                   )
                 : [],
             ),
+            nativeInterval: job.entry!.native_interval_seconds,
             power: job.entry!.statistic_policy === "power",
             projection: job.chart.spikeCritical ? "spike-envelope" : "average",
             start: Math.round(window.start),
@@ -690,15 +692,27 @@ async function loadFixedSeriesFromTiles(
         const projection = project(job.currentRequests, time);
         const comparisonProjection =
           compare === "none" ? null : project(job.comparisonRequests, comparisonTime);
+        const compared = alignComparisonForMode(
+          comparisonProjection?.points ?? [],
+          compare,
+          comparison.offset,
+        );
+        const comparisonGaps = comparisonProjection?.layout?.breaks;
         loaded = {
-          compare: alignComparisonForMode(
-            comparisonProjection?.points ?? [],
-            compare,
-            comparison.offset,
-          ),
+          compare: compared,
+          ...(projection.layout ? { tileLayout: projection.layout } : {}),
+          ...(comparisonGaps && comparisonProjection
+            ? {
+                comparisonBreaks: new Set(
+                  compared
+                    .filter((_, i) => comparisonGaps.has(comparisonProjection.points[i]![0]))
+                    .map(([ts]) => ts),
+                ),
+              }
+            : {}),
           error: null,
           meta: {
-            bucket_seconds: null,
+            bucket_seconds: projection.layout?.bucketSeconds ?? null,
             max_points: 1200,
             partial_current_bucket: false,
             since: time.start,

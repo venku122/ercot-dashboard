@@ -158,6 +158,24 @@ describe("mixed native-edge and coarse-interior projection", () => {
   ]);
   const edges = [native(100, 1), native(110, 2), native(450, 4)];
 
+  it("keeps neighboring aggregate extrema connected but separates missing buckets and sparse native edges", () => {
+    const result = composeTileWindow({
+      coarseInterior: [
+        bucket(900, 1800, [[910, 1, 0]]),
+        bucket(1800, 2700, [[2690, 2, 0]]),
+        bucket(3600, 4500, [[3610, 3, 0]]),
+      ],
+      start: 0,
+      end: 6000,
+      nativeInterval: 300,
+      projection: "spike-envelope",
+      nativeEdges: [native(600, 1), native(4500, 4), native(5700, 5)],
+    });
+    expect(result.layout?.bucketSeconds).toBe(900);
+    expect([...result.layout!.breaks]).toEqual([3610, 5700]);
+    expect([...result.layout!.nativeTimes]).toEqual([600, 4500, 5700]);
+  });
+
   it("projects averages while stats come from the merged raw aggregate", () => {
     const result = composeTileWindow({
       coarseInterior: [coarseA, coarseB],

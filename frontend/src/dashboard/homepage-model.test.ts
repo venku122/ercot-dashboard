@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   alignedGeneration,
+  chartGaps,
   coherentPriceSnapshots,
   displayPoints,
   seriesGapSeconds,
@@ -47,6 +48,27 @@ describe("chart-first homepage contracts", () => {
     expect(homepageSeries(source).has("overview-headroom:prc")).toBe(false);
     source.get("supply-demand:demand")!.meta.bucket_seconds = 3600;
     expect(homepageSeries(source).get("overview-headroom:headroom")?.points).toEqual([]);
+  });
+  it("draws fifteen-minute generation continuously except at actual missing intervals", () => {
+    const data: LoadedSeries = {
+      ...loaded(
+        [
+          [0, 10],
+          [900, 20],
+          [2700, 30],
+          [3600, 40],
+        ],
+        900,
+      ),
+      tileLayout: { bucketSeconds: 900, breaks: new Set([2700]), nativeTimes: new Set([3600]) },
+    };
+    const segments = alignedGeneration([data, data]);
+    expect(segments[0]!.map((p) => p.y)).toEqual([10, 20, Number.NaN, 30, 40]);
+    expect(chartGaps(data.points, 1800, data.tileLayout?.breaks)).toEqual([
+      { start: 900, end: 2700 },
+    ]);
+    expect(precedingObservation(data, 900, 900)?.aggregate).toBe(true);
+    expect(precedingObservation(data, 3600, 900)?.aggregate).toBe(false);
   });
   it("DATA-04 keeps stack members aligned and missing categories out of every total", () => {
     const result = alignedGeneration([

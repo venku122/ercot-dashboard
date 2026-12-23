@@ -47,6 +47,8 @@ export function homepageSeries(data: Map<string, LoadedSeries>) {
   const native =
     capacity &&
     demand &&
+    !capacity.tileLayout &&
+    !demand.tileLayout &&
     !capacity.error &&
     !demand.error &&
     typeof capacity.meta.bucket_seconds === "number" &&
@@ -86,7 +88,9 @@ export function precedingObservation(
   return {
     ts: found[0],
     value: found[1],
-    aggregate: (series.meta.bucket_seconds ?? 0) > nativeCadence,
+    aggregate: series.tileLayout
+      ? !series.tileLayout.nativeTimes.has(found[0])
+      : (series.meta.bucket_seconds ?? 0) > nativeCadence,
   };
 }
 
@@ -102,12 +106,15 @@ export function seriesGapSeconds(chartId: string, series: SeriesDefinition, load
   return Math.max(defaultGap, nativeCadence * 1.5, (loaded?.meta.bucket_seconds ?? 0) * 2);
 }
 
-export function displayPoints(points: Point[], gapSeconds: number) {
+export function displayPoints(points: Point[], gapSeconds: number, breaks?: ReadonlySet<number>) {
   const output: Array<{ x: number; y: number }> = [];
   points.forEach(([ts, value], index) => {
     const prior = points[index - 1];
-    if (prior && ts - prior[0] > gapSeconds)
-      output.push({ x: (prior[0] + gapSeconds) * 1000, y: Number.NaN });
+    if (prior && (breaks?.has(ts) ?? ts - prior[0] > gapSeconds))
+      output.push({
+        x: (breaks ? (prior[0] + ts) / 2 : prior[0] + gapSeconds) * 1000,
+        y: Number.NaN,
+      });
     output.push({ x: ts * 1000, y: value });
   });
   return output;
@@ -118,6 +125,9 @@ export function alignedGeneration(series: LoadedSeries[]) {
     ...new Set(series.flatMap((item) => item.points.map((point) => point[0]))),
   ].sort((a, b) => a - b);
   const maps = series.map((item) => new Map(item.points));
+  const breaks = series.every((item) => item.tileLayout)
+    ? new Set(series.flatMap((item) => [...item.tileLayout!.breaks]))
+    : undefined;
   return maps.map((values) =>
     displayPoints(
       timestamps.map((ts) => [
@@ -127,6 +137,7 @@ export function alignedGeneration(series: LoadedSeries[]) {
           : Number.NaN,
       ]),
       Math.max(600, ...series.map((item) => (item.meta.bucket_seconds ?? 0) * 2)),
+      breaks,
     ),
   );
 }
@@ -173,9 +184,11 @@ export function evidenceTime(ts: number) {
   return exactClock.format(ts * 1000) + " CT";
 }
 
-export function chartGaps(points: Point[], threshold: number) {
+export function chartGaps(points: Point[], threshold: number, breaks?: ReadonlySet<number>) {
   return points.flatMap(([end], i) => {
     const previous = points[i - 1];
-    return previous && end - previous[0] > threshold ? [{ start: previous[0], end }] : [];
+    return previous && (breaks?.has(end) ?? end - previous[0] > threshold)
+      ? [{ start: previous[0], end }]
+      : [];
   });
 }

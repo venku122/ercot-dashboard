@@ -268,7 +268,11 @@ export function ChartCard({
         label: series.label,
         data: stacked
           ? aligned[visibleSeries.indexOf(series)]
-          : displayPoints(loaded?.points ?? [], seriesGapSeconds(chart.id, series, loaded)),
+          : displayPoints(
+              loaded?.points ?? [],
+              seriesGapSeconds(chart.id, series, loaded),
+              loaded?.tileLayout?.breaks,
+            ),
         borderColor: series.color,
         backgroundColor: stacked ? `${series.color}a0` : series.color,
         ...(stacked ? { fill: true, stack: "generation" } : {}),
@@ -294,7 +298,11 @@ export function ChartCard({
       if (compare !== "none" && loaded?.compare.length) {
         output.push({
           label: `${series.label} · ${compare.replace("_", " ")}`,
-          data: displayPoints(loaded.compare, seriesGapSeconds(chart.id, series, loaded)),
+          data: displayPoints(
+            loaded.compare,
+            seriesGapSeconds(chart.id, series, loaded),
+            loaded.comparisonBreaks,
+          ),
           stack: `comparison-${series.id}`,
           fill: false,
           borderColor: `${series.color}70`,
@@ -315,6 +323,7 @@ export function ChartCard({
   );
 
   const dynamic = useRef({ datasets, markers, interactionPolicy, onZoom, seriesData, time });
+  const initialDraw = useRef<typeof dynamic.current | null>(null);
   const suppressZoomCommit = useRef(false);
   dynamic.current = { datasets, markers, interactionPolicy, onZoom, seriesData, time };
 
@@ -601,6 +610,7 @@ export function ChartCard({
     window.__ercotChartLifecycle ??= { constructed: 0, destroyed: 0, updated: 0 };
     window.__ercotChartLifecycle.constructed += 1;
     chartRef.current = instance;
+    initialDraw.current = dynamic.current;
     canvas.dataset["chartReady"] = dynamic.current.datasets.some((dataset) => dataset.data.length)
       ? "true"
       : "false";
@@ -628,6 +638,7 @@ export function ChartCard({
       pinnedByChart.delete(instance);
       instance.destroy();
       window.__ercotChartLifecycle!.destroyed += 1;
+      initialDraw.current = null;
       chartRef.current = null;
       delete canvas.dataset["chartReady"];
     };
@@ -668,6 +679,9 @@ export function ChartCard({
   useEffect(() => {
     const instance = chartRef.current;
     if (!instance) return;
+    // The constructor already drew the current data in this effect pass.
+    if (initialDraw.current === dynamic.current) return;
+    initialDraw.current = null;
     instance.data.datasets = datasets;
     const xScale = instance.options.scales?.["x"];
     if (xScale) {
@@ -1119,7 +1133,11 @@ export function ChartCard({
               {visibleSeries.map((series) => {
                 const loaded = seriesData.get(seriesKey(chart.id, series.id));
                 const points = loaded?.points ?? [];
-                const gaps = chartGaps(points, seriesGapSeconds(chart.id, series, loaded));
+                const gaps = chartGaps(
+                  points,
+                  seriesGapSeconds(chart.id, series, loaded),
+                  loaded?.tileLayout?.breaks,
+                );
                 return (
                   <div key={series.id}>
                     <p>
