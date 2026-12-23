@@ -22,7 +22,42 @@ type RenewablePayload = {
   nextDay?: { data?: Record<string, RenewableRow> };
 };
 
-export async function parseWindSolar(payload: RenewablePayload): Promise<SourceResult> {
+// At Central midnight the dashboard replaces yesterday with a new forecast
+// before the first hour has ended. Never treat forecasts as observations.
+function firstPublication(payload: RenewablePayload, published: number, now: number) {
+  const rows = Object.values(payload.currentDay?.data ?? {}).sort(
+    (a, b) => Number(a.epoch) - Number(b.epoch),
+  );
+  if (rows.length < 23 || rows.length > 25 || rows[0].hourEnding !== 1) return false;
+  const first = epochSeconds(rows[0].epoch);
+  const clock = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Chicago",
+    hourCycle: "h23",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return (
+    clock.format((first - 3600) * 1000) === "00:00" &&
+    clock.format((first + (rows.length - 1) * 3600) * 1000) === "00:00" &&
+    published >= first - 3600 &&
+    published < first &&
+    now >= published - 60 &&
+    now < first + 3600 &&
+    rows.every(
+      (r, i) =>
+        epochSeconds(r.epoch) === first + i * 3600 &&
+        r.actualWind === null &&
+        r.actualSolar === null &&
+        Number.isFinite(r.stwpf) &&
+        Number.isFinite(r.stppf),
+    )
+  );
+}
+
+export async function parseWindSolar(
+  payload: RenewablePayload,
+  now = Math.floor(Date.now() / 1000),
+): Promise<SourceResult> {
   const sourceTimestamp = parseErcotTimestamp(payload.lastUpdated);
   const rows = {
     ...payload.currentDay?.data,
@@ -72,14 +107,16 @@ export async function parseWindSolar(payload: RenewablePayload): Promise<SourceR
   const actualTimestamps = actualMetrics.flatMap((entry) =>
     entry.points.map((point) => point.timestamp ?? 0),
   );
-  if (!actualTimestamps.length) throw new Error("wind_solar_zero_core_rows");
+  const awaitingActuals = actualTimestamps.length === 0;
+  if (awaitingActuals && !firstPublication(payload, sourceTimestamp, now))
+    throw new Error("wind_solar_zero_core_rows");
   return {
     metrics,
     events: [],
     sourceTimestamp,
-    dataTimestamp: Math.max(...actualTimestamps),
+    dataTimestamp: awaitingActuals ? null : Math.max(...actualTimestamps),
     payloadHash: await payloadHash(payload),
-    diagnostics: { rows: Object.keys(rows).length },
+    diagnostics: { rows: Object.keys(rows).length, awaiting_actuals: awaitingActuals },
   };
 }
 

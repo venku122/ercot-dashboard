@@ -453,3 +453,45 @@ Deno.test("series watermarks distinguish tags on the same metric", () => {
     "new solar point",
   );
 });
+
+Deno.test("midnight wind/solar forecasts preserve missing actuals until the first report", async () => {
+  const first = Date.parse("2026-12-23T01:00:00-06:00");
+  const data = Object.fromEntries(
+    Array.from({ length: 24 }, (_, i) => {
+      const epoch = first + i * 3600000;
+      return [
+        String(epoch),
+        { epoch, hourEnding: i + 1, actualSolar: null, actualWind: null, stwpf: 123, stppf: 0 },
+      ];
+    }),
+  );
+  const payload = { lastUpdated: "2026-12-23 00:55:12-0600", currentDay: { data } };
+  const now = first / 1000 + 900;
+  const result = await parseWindSolar(payload, now);
+  assert(
+    result.dataTimestamp === null && result.diagnostics?.awaiting_actuals === true,
+    "no actual time",
+  );
+  assert(
+    result.metrics.length === 2 &&
+      result.metrics.every((m) => m.metric_name.endsWith("forecast_mw")),
+    "forecast only",
+  );
+  await assertRejects(() => parseWindSolar(payload, now + 3600), "zero_core");
+  await assertRejects(
+    () => parseWindSolar({ ...payload, lastUpdated: "2026-12-23 01:05:12-0600" }, now),
+    "zero_core",
+  );
+  const short = structuredClone(payload);
+  Reflect.deleteProperty(short.currentDay.data, String(first + 23 * 3600000));
+  await assertRejects(() => parseWindSolar(short, now), "zero_core");
+  const row = data[String(first)];
+  for (const key of ["actualWind", "actualSolar", "stwpf", "stppf"]) {
+    const missing = structuredClone(payload);
+    Reflect.deleteProperty(missing.currentDay.data[String(first)], key);
+    await assertRejects(() => parseWindSolar(missing, now), "zero_core");
+  }
+  Object.assign(row, { actualWind: 120, actualSolar: 0 });
+  const recovered = await parseWindSolar(payload, now);
+  assert(recovered.dataTimestamp === first / 1000, "actual time restored");
+});

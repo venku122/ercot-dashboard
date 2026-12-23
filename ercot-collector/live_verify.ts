@@ -57,7 +57,14 @@ function verifySeriesCheckpointMigration(adapter: SourceAdapter, result: SourceR
       "supply_demand_legacy_checkpoint_suppressed_actuals",
     );
   }
-  if (adapter.sourceId === "wind_solar") {
+  if (adapter.sourceId === "wind_solar" && result.dataTimestamp === null) {
+    assert(
+      result.diagnostics?.awaiting_actuals === true &&
+        metricPointCount(result, "ercot.renewables.actual_mw") === 0 &&
+        metricPointCount(result, "ercot.renewables.forecast_mw") >= 46,
+      "wind_solar_invalid_first_publication",
+    );
+  } else if (adapter.sourceId === "wind_solar") {
     assert(metricPointCount(result, "ercot.renewables.actual_mw") > 0, "wind_solar_actual_missing");
     assert(
       metricPointCount({ ...result, metrics: migrated.metrics }, "ercot.renewables.actual_mw") > 0,
@@ -69,7 +76,7 @@ function verifySeriesCheckpointMigration(adapter: SourceAdapter, result: SourceR
 for (const adapter of adapters) {
   const result = await adapter.gather();
   verifySeriesCheckpointMigration(adapter, result);
-  if (result.dataTimestamp !== undefined) {
+  if (result.dataTimestamp !== undefined && result.dataTimestamp !== null) {
     const dataAge = Math.floor(Date.now() / 1000) - result.dataTimestamp;
     const publicationInterval =
       adapter.publicationIntervalSeconds ?? adapter.expectedIntervalSeconds;

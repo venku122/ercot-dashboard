@@ -1820,7 +1820,10 @@ def source_state(row, current_ts=None):
     source_ts = row[5]
     availability_status = row[17] if len(row) > 17 else None
     data_ts = row[14]
-    if data_ts is None and availability_status != "empty":
+    awaiting_actuals = row[0] == "wind_solar" and (
+        parse_source_metadata_json(row[15]) or {}
+    ).get("awaiting_actuals") is True
+    if data_ts is None and availability_status != "empty" and not awaiting_actuals:
         data_ts = source_ts
     failures = int(row[8] or 0)
     publication_mode = row[11] or "polling"
@@ -1840,7 +1843,7 @@ def source_state(row, current_ts=None):
         freshness_state = "unknown"
     elif data_age > publication_interval * 4:
         freshness_state = "stale"
-    elif data_age > publication_interval * 2:
+    elif awaiting_actuals or data_age > publication_interval * 2:
         freshness_state = "delayed"
     else:
         freshness_state = "fresh"
