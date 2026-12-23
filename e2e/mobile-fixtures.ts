@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 export type MobileScenario =
   | "active-event"
@@ -420,4 +420,15 @@ export async function expectNoHorizontalOverflow(page: Page) {
   if (dimensions.scrollWidth !== dimensions.clientWidth) {
     throw new Error(`page overflow: ${dimensions.scrollWidth} > ${dimensions.clientWidth}`);
   }
+}
+
+// WebKit can dispatch an automatic scroll and a click in the same frame.
+// Wait for the last lazy chart above the disclosure before aiming the tap.
+export async function clickBelowOverviewCharts(page: Page, target: Locator) {
+  const storage = page.locator('[data-chart-id="storage"]');
+  await storage.scrollIntoViewIfNeeded();
+  await expect(storage).toHaveAttribute("data-mounted", "true");
+  await expect(storage).toHaveAttribute("data-lifecycle-state", /^(ready|unavailable)$/);
+  await target.scrollIntoViewIfNeeded();
+  await target.click();
 }

@@ -2,7 +2,12 @@ import { expect, test } from "@playwright/test";
 import { withCssPixelAlignment } from "./screenshot-alignment";
 
 import { installHistoricalContextApi } from "./historical-context-fixtures";
-import { expectNoHorizontalOverflow, FIXED_NOW_SECONDS, installMobileApi } from "./mobile-fixtures";
+import {
+  clickBelowOverviewCharts,
+  expectNoHorizontalOverflow,
+  FIXED_NOW_SECONDS,
+  installMobileApi,
+} from "./mobile-fixtures";
 
 const AS_OF = Math.floor(FIXED_NOW_SECONDS / 3_600) * 3_600;
 
@@ -12,6 +17,9 @@ test("historical context is contained and keyboard reachable on mobile @mobile-c
   const requests: string[] = [];
   await installMobileApi(page);
   await installHistoricalContextApi(page, requests);
+  // The records panel must remain operable when fixed chart history is offline.
+  await page.route("**/api/v2/tile-catalog**", (route) => route.fulfill({ status: 503 }));
+  await page.route("**/api/v1/series/chunk?*", (route) => route.fulfill({ status: 503 }));
   await page.goto(
     `/?view=overview&history=0&live=0&from=${String(AS_OF - 21_600)}&to=${String(AS_OF)}&range=21600`,
   );
@@ -20,7 +28,7 @@ test("historical context is contained and keyboard reachable on mobile @mobile-c
   const toggleBox = await toggle.boundingBox();
   expect(toggleBox).not.toBeNull();
   expect(toggleBox!.height).toBeGreaterThanOrEqual(44);
-  await toggle.click();
+  await clickBelowOverviewCharts(page, toggle);
   await expect(panel).toContainText("Completed-day peak rank");
   await expectNoHorizontalOverflow(page);
 

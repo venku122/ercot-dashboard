@@ -3,6 +3,7 @@ import { withCssPixelAlignment } from "./screenshot-alignment";
 import { fileURLToPath } from "node:url";
 
 import {
+  clickBelowOverviewCharts,
   expectNoHorizontalOverflow,
   installMobileApi,
   LONG_SOURCE_ERROR,
@@ -104,7 +105,10 @@ test("P0 all derived metrics remain accessible without horizontal overflow @mobi
   await expect(
     page.getByText("Calculated grid insights and formulas", { exact: true }),
   ).toBeVisible();
-  await page.getByText("Calculated grid insights and formulas", { exact: true }).click();
+  await clickBelowOverviewCharts(
+    page,
+    page.getByText("Calculated grid insights and formulas", { exact: true }),
+  );
   const metrics = page.getByLabel("Derived grid metrics");
   await metrics.scrollIntoViewIfNeeded();
   await expect(metrics.getByRole("article")).toHaveCount(7);
@@ -571,12 +575,14 @@ test("mobile visual evidence states @mobile-vri", async ({ page }) => {
   );
   await expect.soft(page).toHaveScreenshot("mobile-after-first-viewport.png");
   const supportingReadings = page.locator(".grid-health-details");
-  await supportingReadings.locator("summary").click();
+  await clickBelowOverviewCharts(page, supportingReadings.locator("summary"));
+  await expect(supportingReadings).toHaveAttribute("open", "");
   await supportingReadings.scrollIntoViewIfNeeded();
   await expect.soft(supportingReadings).toHaveScreenshot("mobile-supporting-grid-readings.png", {
     stylePath: fileURLToPath(new URL("./mobile-card-screenshot.css", import.meta.url)),
   });
   await supportingReadings.locator("summary").click();
+  await expect(supportingReadings).not.toHaveAttribute("open", "");
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.getByRole("button", { name: "Time & compare" }).click();
   await expect
@@ -667,7 +673,7 @@ test("mobile visual evidence states @mobile-vri", async ({ page }) => {
       maxDiffPixelRatio: 0.04,
       maxDiffPixels: 900,
     });
-  await page.getByLabel("Active grid alerts").locator("summary").click();
+  await clickBelowOverviewCharts(page, page.getByLabel("Active grid alerts").locator("summary"));
   await page
     .getByLabel("Active grid alerts")
     .getByRole("button", { name: "Review operations" })
