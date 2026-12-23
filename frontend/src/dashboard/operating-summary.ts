@@ -1,5 +1,5 @@
 import { freshLatestPoint, type LatestPoint } from "./derived-metrics";
-import { isPublicOperationsEvent } from "./operations-timeline";
+import { isPublicOperationsEvent, noticeSeverity } from "./operations-timeline";
 import type { EventRecord, SourceHealth } from "./types";
 
 export type OperatingState = "clear" | "emergency" | "unavailable" | "watch";
@@ -33,7 +33,7 @@ function activeOperationalEvent(events: readonly EventRecord[], now: number) {
     .filter(isPublicOperationsEvent)
     .filter((event) => {
       const status = event.status?.trim().toLowerCase() ?? "";
-      const severity = event.severity?.trim().toLowerCase() ?? "";
+      const severity = noticeSeverity(event);
       return (
         event.starts_at <= now &&
         (event.ends_at == null || event.ends_at > now) &&
@@ -42,8 +42,7 @@ function activeOperationalEvent(events: readonly EventRecord[], now: number) {
       );
     })
     .sort((left, right) => {
-      const priority = (event: EventRecord) =>
-        event.severity?.trim().toLowerCase() === "emergency" ? 0 : 1;
+      const priority = (event: EventRecord) => (noticeSeverity(event) === "emergency" ? 0 : 1);
       return priority(left) - priority(right);
     })[0];
 }
@@ -66,7 +65,7 @@ export function buildOperatingSummary({
   const frequency = freshLatestPoint(latest.get("frequency"), now);
   const eea = freshLatestPoint(latest.get("health-eea"), now);
   const activeEvent = activeOperationalEvent(events, now);
-  const activeSeverity = activeEvent?.severity?.trim().toLowerCase() ?? "";
+  const activeSeverity = activeEvent ? noticeSeverity(activeEvent) : "";
   const eeaLevel = eea && [0, 1, 2, 3].includes(eea.value) ? eea.value : null;
 
   let operatingState: OperatingState;

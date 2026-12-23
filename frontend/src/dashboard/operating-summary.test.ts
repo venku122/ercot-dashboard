@@ -103,16 +103,16 @@ describe("operating summary", () => {
     ).toMatchObject({ operatingLabel, operatingState });
   });
 
-  it("prioritizes active operational notices", () => {
+  it.each(["emergency", "critical"])("prioritizes active %s notices", (severity) => {
     expect(
       buildOperatingSummary({
-        events: [event("emergency")],
+        events: [event("watch"), event(severity)],
         latest: latest(0),
         now,
         requestFailed: false,
         sources: [],
       }),
-    ).toMatchObject({ operatingState: "emergency", operatingDetail: "emergency notice" });
+    ).toMatchObject({ operatingState: "emergency", operatingDetail: `${severity} notice` });
   });
 
   it("keeps optional source failures separate from operating state", () => {

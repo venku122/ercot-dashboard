@@ -1474,6 +1474,32 @@ class HttpQueryBoundsTests(unittest.TestCase):
         server.ingest_events(server.get_db(), [dict(event, status="Cancelled")])
         self.assertEqual(self.invoke("GET", path)[0]["count"], 0)
 
+    def test_active_notices_ignore_archive_drills_and_separate_cancellations(self):
+        now = server.now_ts()
+        def notice(key, body, **fields):
+            return dict(source_id="operations_messages", dedupe_key=key,
+                        event_type="Operational Information", severity="warning",
+                        title=body, body=body, **{
+                            "status": "Active", "starts_at": now - 100000,
+                            "observed_at": now, **fields,
+                        })
+        server.ingest_events(server.get_db(), [
+            notice("old", "Archive", observed_at=now - 3600),
+            notice("test", "ERCOT Emergency Notification Test At 10:31"),
+            notice("end", "End of ERCOT Emergency Notification Test At 10:40"),
+            notice("watch", "Space weather warning"),
+            notice("cancel", "ERCOT has cancelled the following notice: Space weather warning",
+                   status="Cancelled", starts_at=now - 500),
+            notice("base", "ERCOT Emergency Base Points are Enabled"),
+            notice("disabled", "ERCOT Emergency Base Points are Disabled",
+                   status="Cancelled", starts_at=now - 500),
+            notice("reissue", "Space weather warning", starts_at=now - 10),
+            notice("valid", "Extended notice", ends_at=now + 900, observed_at=now - 3600),
+        ])
+        body, _ = self.invoke("GET", "/api/v1/events?active=1")
+        self.assertEqual([e["dedupe_key"] for e in body["events"]], ["reissue", "valid"])
+        self.assertEqual(self.invoke("GET", "/api/v1/events")[0]["count"], 9)
+
     def ingest_metric(self, metric, tags, points):
         conn = sqlite3.connect(server.DB_PATH)
         try:

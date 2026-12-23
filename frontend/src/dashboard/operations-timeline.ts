@@ -41,6 +41,11 @@ function eventText(event: EventRecord) {
   return `${event.event_type} ${event.title} ${event.body ?? ""}`.toLowerCase();
 }
 
+export function noticeSeverity(event: EventRecord) {
+  const severity = event.severity?.trim().toLowerCase() ?? "";
+  return severity === "critical" ? "emergency" : severity;
+}
+
 export function isPublicOperationsEvent(event: EventRecord) {
   const text = eventText(event);
   return !(
@@ -66,7 +71,7 @@ export function classifyOperationsCategory(event: EventRecord): OperationsCatego
 }
 
 export function classifyOperationsSeverity(event: EventRecord): OperationsSeverity {
-  const raw = event.severity?.trim().toLowerCase() ?? "";
+  const raw = noticeSeverity(event);
   const text = eventText(event);
   if (
     ["critical", "emergency"].includes(raw) ||
@@ -120,9 +125,9 @@ export function chartMarkers(
   if (mode === "none") return [];
   const result: ChartMarker[] = [];
   for (const event of events) {
-    const severity = event.severity?.trim().toLowerCase();
+    const severity = noticeSeverity(event);
     const kind =
-      severity === "emergency" || severity === "critical"
+      severity === "emergency"
         ? "emergency"
         : severity === "warning" || severity === "watch"
           ? "warning"

@@ -1072,6 +1072,10 @@ def init_db(conn: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_events_active ON events(starts_at DESC) "
         "WHERE lower(trim(status)) = 'active'"
     )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_events_cancellations ON events(source_id, starts_at) "
+        "WHERE lower(trim(status)) IN ('cancelled', 'canceled')"
+    )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_events_starts_at ON events(starts_at)")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_events_type_status ON events(event_type, status)"
@@ -5203,8 +5207,28 @@ class Handler(BaseHTTPRequestHandler):
                     "lower(trim(status)) = 'active'",
                     "starts_at <= ?",
                     "(ends_at IS NULL OR ends_at > ?)",
+                    "lower(trim(severity)) IN ('watch','warning','emergency','critical')",
+                    # The operations archive retains Active on superseded records.
+                    # observed_at advances each poll while a notice is still listed.
+                    "(source_id != 'operations_messages' OR ends_at IS NOT NULL "
+                    "OR observed_at BETWEEN ? AND ?)",
+                    "lower(trim(coalesce(body, title))) NOT LIKE 'ercot emergency notification test%'",
+                    "lower(trim(coalesce(body, title))) NOT LIKE 'end of ercot emergency notification test%'",
+                    # Match only an explicit reference or the known paired state.
+                    """NOT EXISTS (
+                        SELECT 1 FROM events AS c
+                        WHERE c.source_id = events.source_id
+                          AND lower(trim(c.status)) IN ('cancelled', 'canceled')
+                          AND c.starts_at BETWEEN events.starts_at AND ?
+                          AND (
+                            lower(trim(c.body)) = 'ercot has cancelled the following notice: '
+                                || lower(trim(events.body))
+                            OR (lower(trim(events.body)) = 'ercot emergency base points are enabled'
+                                AND lower(trim(c.body)) = 'ercot emergency base points are disabled')
+                          )
+                    )""",
                 ])
-                params.extend([current, current])
+                params.extend([current, current, current - 900, current + 60, current])
             if since is not None:
                 clauses.append("starts_at >= ?")
                 params.append(since)
