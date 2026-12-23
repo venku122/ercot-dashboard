@@ -1,4 +1,4 @@
-import type { Point, SeriesMeta } from "./types";
+import type { Point, SeriesMeta, TileLayout } from "./types";
 
 export type AggregateStateV2 = Readonly<{
   count: number;
@@ -41,6 +41,7 @@ export type FinalizedAggregate = Readonly<{
 }>;
 
 export type TileWindowProjection = Readonly<{
+  layout?: TileLayout;
   points: Point[];
   state: AggregateStateV2;
   stats: NonNullable<SeriesMeta["stats"]>;
@@ -429,6 +430,7 @@ export function composeTileWindow(
     end: number;
     endInclusive?: boolean;
     nativeEdges: readonly AggregateBucket[];
+    nativeInterval?: number;
     power?: boolean;
     projection?: TileProjectionMode;
     start: number;
@@ -455,22 +457,44 @@ export function composeTileWindow(
   ]);
   const nativePoints = nativePointEntries(input.nativeEdges).map(({ key, point }) => ({
     ordinal: key[1],
+    start: point[0],
+    end: point[0],
     point,
   }));
   const coarsePoints = input.coarseInterior.flatMap((bucket) =>
     projectCoarseBucket(bucket, input.projection ?? "average").map((point) => ({
       ordinal: -1,
+      start: bucket.start,
+      end: bucket.end,
       point,
     })),
   );
-  const points = [...nativePoints, ...coarsePoints]
-    .sort(
-      (left, right) => left.point[0] - right.point[0] || (left.ordinal ?? 0) - (right.ordinal ?? 0),
-    )
-    .map(({ point }) => point);
+  const ordered = [...nativePoints, ...coarsePoints].sort(
+    (left, right) => left.point[0] - right.point[0] || (left.ordinal ?? 0) - (right.ordinal ?? 0),
+  );
+  const points = ordered.map(({ point }) => point);
+  // Extrema may lie anywhere in a bucket. Use covered intervals, not the
+  // distance between their samples, to find holes in the plotted series.
+  const first = input.coarseInterior[0];
+  let layout: TileLayout | undefined;
+  if (first && input.nativeInterval) {
+    const breaks = new Set<number>();
+    for (let i = 1; i < ordered.length; i++) {
+      const prior = ordered[i - 1]!;
+      const next = ordered[i]!;
+      const tolerance = prior.ordinal === -1 && next.ordinal === -1 ? 0 : 2 * input.nativeInterval;
+      if (next.start - prior.end > tolerance) breaks.add(next.point[0]);
+    }
+    layout = {
+      bucketSeconds: first.end - first.start,
+      breaks,
+      nativeTimes: new Set(nativePoints.map(({ point }) => point[0])),
+    };
+  }
   const finalized = finalizeAggregateState(state, { power: input.power === true });
   return Object.freeze({
     points,
+    ...(layout ? { layout } : {}),
     state,
     stats: {
       average: finalized.average,

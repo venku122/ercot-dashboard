@@ -674,6 +674,7 @@ describe("fixed-history semantic tile client", () => {
       new AbortController().signal,
     );
 
+    expect(result.get("contract:frequency")?.meta.bucket_seconds).toBe(HOUR);
     expect(result.get("contract:frequency")?.points).toEqual([
       [100, 59.8],
       [200, 60.2],
@@ -688,6 +689,59 @@ describe("fixed-history semantic tile client", () => {
     });
   });
 
+  it("validates eight grouped series in one wave and rechecks mutable links on reload", async () => {
+    const entries = Array.from({ length: 8 }, (_, i) =>
+      catalogEntry({
+        key: i === 7 ? "reserves.prc" : "fixture.s" + i,
+        metric: "fixture.s" + i,
+        tags: [],
+      }),
+    );
+    const charts = [
+      chart(
+        entries.map(({ metric }, i) => ({ id: "s" + i, metric, label: "Series", color: "#fff" })),
+      ),
+    ];
+    vi.spyOn(Date, "now").mockReturnValue(20 * DAY * 1000);
+    let active = 0,
+      peak = 0,
+      revision = 1;
+    const paths: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url === "/api/v2/tile-catalog") return response(catalog(entries));
+        paths.push(url);
+        active++;
+        peak = Math.max(peak, active);
+        await Promise.resolve();
+        active--;
+        const [, key, group] = url.match(/^\/api\/v2\/history\/([^/]+)\/(.+)$/)!;
+        return response(
+          group!.split("~").map((token) => {
+            const [span, start, lod] = token.split(".");
+            return tileResult(
+              "/api/v2/tiles/" + key + "/" + span + "/" + start + "/" + lod,
+              start === "0" ? [{ start: 0, end: 900, state: state([[0, revision, 0]]) }] : [],
+              entries.find((e) => e.key === key)!,
+            );
+          }),
+        );
+      }),
+    );
+    const load = () =>
+      loadSeries(charts, fixedTime(0, 7 * DAY), "none", DAY, new AbortController().signal);
+    const initial = await load();
+    expect(paths).toHaveLength(8);
+    expect(peak).toBe(8);
+    expect(initial.get("contract:s0")?.points).toEqual([[0, 1]]);
+    expect(initial.get("contract:s0")?.meta.bucket_seconds).toBe(900);
+    resetCanonicalApiCachesForTests();
+    revision++;
+    expect((await load()).get("contract:s0")?.points).toEqual([[0, 2]]);
+    expect(paths).toHaveLength(16);
+  });
   it("bounds a year of tile fetches to eight concurrent requests", async () => {
     const end = 365 * DAY;
     vi.spyOn(Date, "now").mockReturnValue((end + 3 * DAY) * 1000);

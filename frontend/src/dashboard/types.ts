@@ -99,7 +99,15 @@ export type SeriesMeta = {
   };
 };
 
+export type TileLayout = {
+  bucketSeconds: number;
+  nativeTimes: ReadonlySet<number>;
+  breaks: ReadonlySet<number>;
+};
+
 export type LoadedSeries = {
+  tileLayout?: TileLayout;
+  comparisonBreaks?: ReadonlySet<number>;
   blocks?: Map<string, Point[]>;
   comparisonBlocks?: Map<string, Point[]>;
   compare: Point[];
