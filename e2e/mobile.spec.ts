@@ -732,7 +732,9 @@ test("iPad weather and advanced analytics remain readable in both orientations @
   }
 
   await page.unrouteAll({ behavior: "wait" });
-  await openPopulated(page, "normal", "/?view=advanced");
+  // The 15-minute recovery trend needs at least three samples in the window.
+  await installMobileApi(page, "normal", [], { nativeCadence: true });
+  await page.goto("/?view=advanced");
   const recovery = page.locator('[data-chart-id="time-error-recovery"]');
   await recovery.scrollIntoViewIfNeeded();
   await expect(recovery).toBeVisible();

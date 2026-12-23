@@ -64,6 +64,10 @@ northCentral DOUBLE; southCentral DOUBLE; southern DOUBLE; west DOUBLE;
 systemTotal DOUBLE; model VARCHAR; inUseFlag BOOLEAN; DSTFlag BOOLEAN
 ```
 
+As of December 23, 2026 the API can also report `STRING` for the catalog's
+`VARCHAR` columns. Both spellings map to the same schema. Field order, names
+and row values still pass through the product-specific checks.
+
 Verified request controls are `deliveryDateFrom`, `deliveryDateTo`,
 `postedDatetimeFrom`, `postedDatetimeTo`, `hourEnding`, `model`, `inUseFlag`,
 `DSTFlag`, `page`, `size`, `sort`, and `dir`. Numeric range filters from the
@@ -91,9 +95,10 @@ fingerprint preserves `DOUBLE`; the row parser contains one narrow exception
 for this exact product and field, accepts reviewed `HH:MM` text, and preserves
 it. It does not accept arbitrary text or invent a thirtieth field.
 
-The verified bounded filters are `postedDatetimeFrom`, `postedDatetimeTo`,
-`deliveryDateFrom`, `deliveryDateTo`, `hourEndingFrom`, and `hourEndingTo`;
-`page` and `size` are also accepted. A deliberately narrow pre-activation
+The collector bounds `postedDatetimeFrom`, `postedDatetimeTo`, `deliveryDateFrom`
+and `deliveryDateTo`, then paginates using `page` and `size`. The API rejected
+clock strings for the hour filters in December 2026. The collector needs all
+hours and validates the hour in each returned row. A deliberately narrow pre-activation
 window returned a schema-valid empty response. The sanitized fixture preserves
 the actual `_meta.query` nesting with `parameterCount`, `parameters`, and
 `sortedBy` rather than flattening the echoed filters.
@@ -114,6 +119,10 @@ operatingDay DATE; hourEnding VARCHAR; coast DOUBLE; east DOUBLE;
 farWest DOUBLE; north DOUBLE; northC DOUBLE; southern DOUBLE;
 southC DOUBLE; west DOUBLE; total DOUBLE; DSTFlag BOOLEAN
 ```
+
+As of December 23, 2026 the API can also report `STRING` for the catalog's
+`VARCHAR` columns. Both spellings map to the same schema. Field order, names
+and row values still pass through the product-specific checks.
 
 Verified request controls are `operatingDayFrom`, `operatingDayTo`,
 `hourEnding`, `DSTFlag`, `page`, `size`, `sort`, and `dir`. Numeric range
@@ -185,7 +194,10 @@ NP6-345 is one receiver-derived content snapshot. A valid empty response is
 recorded as successful source availability and is never built or ingested as a
 publication.
 
-The 48-hour bootstrap/overlap path is hard bounded to 100 pages, 100,000 rows,
+The hourly runner requests a maximum 27-hour lookback with two hours of
+overlap to capture a revision at least 24 hours old while bounding initial
+request volume. The generic collector still defaults to 48 hours for other
+callers. Each path is limited to 100 pages, 100,000 rows,
 and 100 official publications per product per cycle. At the 1,000-row API page
 size these limits cap retained positional records before payload construction,
 rather than allowing the live catalog's million-row historical total to be
@@ -216,9 +228,16 @@ farthest future delivery target; bounded target minimum/maximum epochs remain
 available in diagnostics. NP6-345 actual freshness uses its newest observed
 target epoch.
 
-Activation requires `ERCOT_FORECAST_INGEST_ENABLED=true`, all four ERCOT
-credential variables, `METRICS_API_KEY`, and the exact forecast receiver
-endpoint. Missing values fail honest without logging them; disabled existing
-deployments remain healthy. Deployment, secret injection, sustained live
-multi-page collection, production source-health observation, and dashboard
-parity remain explicitly deferred to a reviewed rollout.
+Enable `ERCOT_FORECAST_INGEST_ENABLED=true` with `ERCOT_API_USERNAME`,
+`ERCOT_API_PASSWORD`, `ERCOT_PUBLIC_API_SUBSCRIPTION_KEY`, `METRICS_API_KEY`
+and `ERCOT_FORECAST_ENDPOINT` pointing to `/api/forecast-publications/ingest`.
+The ESR subscription is separate. The NP6-345 actuals poll hourly with a daily
+publication freshness interval.
+
+Enable `ERCOT_RENEWABLE_INGEST_ENABLED=true` with `ERCOT_RENEWABLE_ENDPOINT`
+pointing to `/api/renewable-publications/ingest` on the receiver for hourly
+system wind and solar. Preserve all existing receiver settings. After startup,
+check `/api/v1/source-health` for all five products and verify `/api/v1/outlook`
+has issue times, hourly targets and a revision reference. Unavailable target
+hours remain gaps. The projected margin uses the adequacy report's headroom
+divided by its implied demand, only when that demand is positive.
