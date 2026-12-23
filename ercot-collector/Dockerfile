@@ -14,6 +14,6 @@ RUN --mount=type=cache,target=/deno-cache,sharing=locked DENO_DIR=/deno-cache de
     && cp -a /deno-cache/. /deno-dir/
 
 ADD fixtures ./fixtures
-RUN deno test --allow-read --allow-env --cached-only
+RUN deno test --allow-net=127.0.0.1 --allow-read --allow-env --cached-only
 
 ENTRYPOINT ["deno", "run", "--allow-net", "--allow-env", "--cached-only", "--no-check", "mod.ts"]

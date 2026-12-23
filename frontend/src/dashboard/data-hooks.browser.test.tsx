@@ -63,7 +63,10 @@ describe("overview background refresh", () => {
         }
         if (url === "/api/v1/source-health") return Response.json({ sources: [] });
         if (url.startsWith("/api/v1/ranking")) return Response.json({ rows: [] });
-        if (url.startsWith("/api/v1/events")) return Response.json({ events: [] });
+        if (url === "/api/v1/events?active=1&limit=500")
+          return Response.json({
+            events: [{ dedupe_key: "long", starts_at: time.end - 26 * 3600, status: "active" }],
+          });
         if (url === "/api/series/batch") {
           const body = JSON.parse(String(init?.body)) as { queries: Array<{ id: string }> };
           return Response.json({
@@ -89,6 +92,8 @@ describe("overview background refresh", () => {
       );
     });
     await vi.waitFor(() => expect(snapshot.latest.get("demand")?.value).toBe(68_000));
+    expect(snapshot.statusEvents[0]?.dedupe_key).toBe("long");
+    expect(snapshot.events).toEqual([]);
     expect(standardRequestCount).toBe(1);
 
     act(() => {

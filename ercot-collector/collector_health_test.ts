@@ -31,3 +31,29 @@ Deno.test("successful receiver delivery resets consecutive failures", () => {
   const row = collectorHealthSnapshot().runners.find((item) => item.runner === "ercot_realtime")!;
   assert(row.consecutive_failures === 0 && row.total_successes > 0);
 });
+
+Deno.test("stalled first cycle, repeated failures and recovery", () => {
+  const name = "supply_demand";
+  configureCollectorRunner(name, true, 300);
+  collectorCycleStarted(name);
+  const start = collectorHealthSnapshot().started_at;
+  const snapshot = (at: number) =>
+    collectorHealthSnapshot(at).runners.find((r) => r.runner === name)!;
+  const stalled = snapshot(start + 905);
+  assert(stalled.cycle_stalled && stalled.delivery_stalled);
+  const original = Date.now;
+  try {
+    Date.now = () => (start + 906) * 1000;
+    collectorCycleStarted(name);
+    collectorUpstreamSucceeded(name);
+    collectorDeliveryFailed(name);
+    const retry = snapshot(start + 907);
+    assert(!retry.cycle_stalled && retry.delivery_stalled);
+    collectorDeliverySucceeded(name);
+    assert(!snapshot(start + 908).delivery_stalled);
+    configureCollectorRunner(name, false, 300);
+    assert(!snapshot(start + 3000).delivery_stalled);
+  } finally {
+    Date.now = original;
+  }
+});

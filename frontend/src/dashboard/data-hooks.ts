@@ -3,6 +3,7 @@ import useSWR, { type SWRConfiguration } from "swr";
 
 import {
   loadDerivedContext,
+  loadActiveEvents,
   loadEvents,
   loadExternalContextManifest,
   loadExternalContextResource,
@@ -317,22 +318,13 @@ export function useOverviewData({
     () => loadDerivedContext(Math.floor(Date.now() / 1000)),
     { ...swrPolicy, refreshInterval: REFRESH_CADENCE_MS.marketAndFiveMinute },
   );
-  const statusWindow = normalizeEventWindow(
-    { ...time, mode: "live", paused: false, rangeSeconds: 86_400 },
-    REFRESH_CADENCE_MS.events / 1_000,
-  );
   const selectedWindow = normalizeEventWindow(time, REFRESH_CADENCE_MS.events / 1_000);
-  const statusEvents = useSWR(
-    enabled ? ["events", statusWindow.start, statusWindow.end] : null,
-    () => loadEvents(statusWindow),
-    { ...swrPolicy, refreshInterval: REFRESH_CADENCE_MS.events },
-  );
-  const selectedMatchesStatus =
-    selectedWindow.start === statusWindow.start && selectedWindow.end === statusWindow.end;
+  const statusEvents = useSWR(enabled ? ["events", "active"] : null, () => loadActiveEvents(), {
+    ...swrPolicy,
+    refreshInterval: REFRESH_CADENCE_MS.events,
+  });
   const selectedEvents = useSWR(
-    enabled && eventsEnabled && !selectedMatchesStatus
-      ? ["events", selectedWindow.start, selectedWindow.end]
-      : null,
+    enabled && eventsEnabled ? ["events", selectedWindow.start, selectedWindow.end] : null,
     () => loadEvents(selectedWindow),
     {
       ...swrPolicy,
@@ -363,11 +355,7 @@ export function useOverviewData({
   return {
     derivedContext: context.data ?? new Map(),
     error: errorMessage(resources.map((resource) => resource.error)),
-    events: eventsEnabled
-      ? selectedMatchesStatus
-        ? (statusEvents.data ?? [])
-        : (selectedEvents.data ?? [])
-      : ([] as EventRecord[]),
+    events: eventsEnabled ? (selectedEvents.data ?? []) : ([] as EventRecord[]),
     isLoading: resources.slice(0, 7).some((resource) => resource.isLoading),
     isValidating: resources.some((resource) => resource.isValidating),
     latest,
