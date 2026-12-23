@@ -19,6 +19,7 @@ from typing import cast
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
+import paired_headroom
 import dashboard_performance as performance
 from tile_aggregates import (
     aggregate_points,
@@ -2916,6 +2917,27 @@ class Handler(BaseHTTPRequestHandler):
         payload["adequacy"]["source_health"] = outlook_source_health(
             "ercot_public_np3_763_system_adequacy"
         )
+        renewables = {}
+        now = int(time.time())
+        for fuel, product in (("wind", "NP4-732-CD"), ("solar", "NP4-737-CD")):
+            publication = conn.execute(
+                """SELECT id, issued_at, source_id FROM renewable_forecast_publications
+                   WHERE product_id=? AND issued_at<=? ORDER BY issued_at DESC, id DESC LIMIT 1""",
+                (product, now),
+            ).fetchone()
+            if publication:
+                rows = conn.execute(
+                    """SELECT target_ts, forecast_mw FROM renewable_forecast_rows
+                       WHERE publication_id=? AND target_ts>? AND target_ts<=?
+                       ORDER BY target_ts LIMIT 49""",
+                    (publication[0], now, now + 49 * 3600),
+                )
+                renewables[fuel] = {
+                    "issued_at": publication[1], "source_health": outlook_source_health(publication[2]),
+                    "rows": [{"target_ts": ts, "forecast_mw": mw} for ts, mw in rows],
+                }
+        if renewables:
+            payload["renewables"] = renewables
         stations = (
             ("KDFW", "Dallas/Fort Worth"),
             ("KAUS", "Austin"),
@@ -3376,7 +3398,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return
             self._app_server().cache.invalidate(
-                {"forecast-quality-manifest", "net-load-manifest", "regional-geography-manifest"}
+                {"forecast-outlook", "forecast-quality-manifest", "net-load-manifest", "regional-geography-manifest"}
             )
             self._send_json(200, result, cache_control="no-store")
             return
@@ -3829,6 +3851,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/api/v1/headroom":
+            if not self._rate_limit("headroom", RATE_LIMIT_SERIES_RPM):
+                return
+            try:
+                paired_headroom.serve(self, parsed.query, get_db(), TILE_CATALOG_BY_KEY,
+                                      series_statistics, downsample_minmax)
+            except TileBackfillIncomplete:
+                self._send_json(503, {"error": "headroom_backfill_incomplete"}, cache_control="no-store")
+            return
         if parsed.path.startswith("/api/v2/history/"):
             if not self._rate_limit("history_bundle", RATE_LIMIT_SERIES_RPM):
                 return

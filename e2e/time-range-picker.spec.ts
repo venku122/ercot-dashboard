@@ -259,3 +259,54 @@ test("a delayed obsolete chart response cannot replace the latest committed wind
   await expect(latest).toContainText("22.2 GW");
   await expect(editor(page)).toHaveValue("Past 12 Hours");
 });
+
+test("@keyboard input stays within the border and the picker fits short and narrow viewports", async ({
+  page,
+}) => {
+  for (const [width, height] of [
+    [428, 715],
+    [320, 568],
+    [844, 390],
+    [768, 900],
+    [1440, 800],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    for (let i = 0; i < 2; i++) {
+      const field = editor(page).first();
+      await expect(field).toBeVisible();
+      const contained = await field.evaluate((el) => {
+        const input = el.getBoundingClientRect(),
+          box = el.closest(".time-range-picker__input-shell")!.getBoundingClientRect();
+        return (
+          input.top >= box.top &&
+          input.bottom <= box.bottom &&
+          getComputedStyle(el).backgroundColor === "rgba(0, 0, 0, 0)" &&
+          input.right <= box.right
+        );
+      });
+      expect(contained).toBe(true);
+      const picker = await openPicker(page);
+      await expect(picker).toBeVisible();
+      for (const mode of ["presets", "More"]) {
+        if (mode === "More") await picker.getByRole("option", { name: "More" }).click();
+        await expect
+          .poll(() =>
+            picker.evaluate((el) => {
+              const rect = el.getBoundingClientRect();
+              return (
+                rect.top >= 0 &&
+                rect.left >= 0 &&
+                rect.bottom <= innerHeight + 1 &&
+                rect.right <= innerWidth + 1 &&
+                el.scrollWidth <= el.clientWidth + 1
+              );
+            }),
+          )
+          .toBe(true);
+      }
+      await page.keyboard.press("Escape");
+      await expect(picker).toBeHidden();
+      await page.locator(".overview-theme").click();
+    }
+  }
+});

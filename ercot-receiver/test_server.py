@@ -1492,6 +1492,42 @@ class HttpQueryBoundsTests(unittest.TestCase):
             self.assertEqual(ready["last_realtime_success"], 100)
             self.assertEqual(ready["last_realtime_report"], 110)
 
+    def test_paired_headroom(self):
+        def ingest(name, points):
+            changed = self.ingest_metric(server.TILE_CATALOG_BY_KEY["supply-demand."+name]["metric"],
+                               ["source:supply_demand"],
+                               [{"timestamp": t, "value": v, "dedupe_key": name+str(t)}
+                                for t, v in points])
+            self.app.cache.invalidate_changes(changed["changes"])
+        ingest("demand", [(300, 6), (600, 12), (900, 50), (1200, 7)])
+        ingest("available-capacity", [(300, 9), (600, 11), (1200, 8)])
+        def read():
+            return self.invoke("GET", "/api/v1/headroom?since=100&until=1300")[0]
+        self.assertEqual(read()["points"], [[300,3],[600,-1],[1200,1]])
+        self.assertEqual(read()["breaks"], [1200])
+        ingest("available-capacity", [(900, 54)])
+        self.assertEqual(read()["breaks"], [])
+        ingest("demand", [(900, 60)])
+        self.assertEqual(read()["points"][2], [900,-6])
+        self.invoke("GET", "/api/v1/headroom?since=0&until=99999999", expected_status=400)
+        self.assertEqual(server.paired_headroom.pairs([(1,2,0),(1,3,1)],[(1,1,0)]), [])
+
+    def test_paired_headroom_extrema_and_realtime(self):
+        rows = [[300*t, 30] for t in range(10000) if t != 100]
+        rows[1500][1] = -9
+        sampled = server.paired_headroom.project(rows, 0, 3000000, server.series_statistics,
+                                                   server.downsample_minmax, 300)
+        self.assertLessEqual(len(sampled["points"]), 1200)
+        self.assertIn(rows[1500], sampled["points"])
+        self.assertEqual(sampled["points"][-1], rows[-1])
+        self.assertEqual(len(sampled["breaks"]), 1)
+        self.assertEqual(sampled["meta"]["stats"]["count"], 9999)
+        for name, value in (("Total_System_Capacity", 30), ("Actual_System_Demand", 22)):
+            self.ingest_metric("ercot.Real_Time_Data." + name, [], [{"timestamp": 120,"value": value}])
+        result = self.invoke("GET", "/api/v1/headroom?since=60&until=180&source=realtime")[0]
+        self.assertEqual(result["points"], [[120,8]])
+        self.assertEqual(result["meta"]["bucket_seconds"], 60)
+
     def test_live_blocks_reuse_correction_and_legacy_parity(self):
         metric = "ercot.Frequency.Current_Frequency"
         points = [{"timestamp": 100000+i*60, "value": i%11, "dedupe_key": f"p{i}"}

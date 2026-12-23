@@ -25,6 +25,7 @@ import { seriesKey } from "./chart-config";
 import {
   alignedGeneration,
   displayPoints,
+  seriesCadence,
   seriesGapSeconds,
   chartGaps,
   evidenceTime,
@@ -97,12 +98,14 @@ function CursorLegendValue({
   unit,
   visible,
   maxAge,
+  cadence,
 }: {
   loaded: LoadedSeries | undefined;
   latest: number | null;
   unit: string;
   visible: boolean;
   maxAge: number;
+  cadence: number;
 }) {
   const [cursor, setCursor] = useState(chartCoordinator.snapshot().timestamp);
   useEffect(() => {
@@ -113,8 +116,7 @@ function CursorLegendValue({
       unsubscribe();
     };
   }, [visible]);
-  const sample =
-    cursor === null ? null : precedingObservation(loaded, cursor, maxAge, unit === "Hz" ? 1 : 300);
+  const sample = cursor === null ? null : precedingObservation(loaded, cursor, maxAge, cadence);
   return (
     <span
       className="legend-latest"
@@ -767,6 +769,7 @@ export function ChartCard({
           latest={stats.latest}
           unit={chart.unit}
           visible={visible}
+          cadence={seriesCadence(chart.id, series.id)}
           maxAge={seriesGapSeconds(chart.id, series, loaded)}
         />
       ) : (
@@ -1117,7 +1120,7 @@ export function ChartCard({
         <p className="homepage-chart-note">
           {chart.id === "overview-headroom" &&
           !seriesData.get("overview-headroom:headroom")?.points.length
-            ? "Headroom unavailable at this resolution: native matched observations required. PRC is independently reported."
+            ? "Headroom unavailable without matched capacity and demand observations. PRC is independently reported."
             : chart.description}
         </p>
       ) : null}

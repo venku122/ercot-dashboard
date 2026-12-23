@@ -1157,3 +1157,63 @@ export async function loadEvents(time: TimeState, signal?: AbortSignal): Promise
   );
   return response.events;
 }
+
+export async function loadPairedHeadroom(
+  time: TimeState,
+  compare: CompareMode,
+  customCompareSeconds: number,
+  signal: AbortSignal,
+  realtime = false,
+): Promise<LoadedSeries> {
+  const comparison = compareWindow(compare, time, customCompareSeconds);
+  async function read(start: number, end: number) {
+    const result = await fetchJson<{
+      basis: string;
+      points: Point[];
+      breaks: number[];
+      meta: SeriesMeta;
+    }>(
+      `/api/v1/headroom?since=${start}&until=${end}${realtime ? "&source=realtime" : ""}`,
+      {},
+      signal,
+    );
+    if (
+      result.basis !== "native_timestamp_pairs" ||
+      result.meta.since !== start ||
+      result.meta.until !== end ||
+      !Array.isArray(result.breaks) ||
+      !Array.isArray(result.points) ||
+      result.points.length > 1200 ||
+      result.points.some(
+        ([ts, mw], i) =>
+          !Number.isInteger(ts) ||
+          ts < start ||
+          ts > end ||
+          !Number.isFinite(mw) ||
+          (i > 0 && ts <= result.points[i - 1]![0]),
+      )
+    )
+      throw new Error("invalid_headroom");
+    return result;
+  }
+  const [current, prior] = await Promise.all([
+    read(time.start, time.end),
+    compare === "none" ? null : read(comparison.start, comparison.end),
+  ]);
+  const compared = alignComparisonForMode(prior?.points ?? [], compare, comparison.offset);
+  const gaps = new Set(prior?.breaks);
+  return {
+    points: current.points,
+    meta: current.meta,
+    error: null,
+    compare: compared,
+    tileLayout: {
+      bucketSeconds: realtime ? 60 : 300,
+      nativeTimes: new Set(current.points.map(([ts]) => ts)),
+      breaks: new Set(current.breaks),
+    },
+    comparisonBreaks: new Set(
+      compared.filter((_, i) => gaps.has(prior!.points[i]![0])).map(([ts]) => ts),
+    ),
+  };
+}

@@ -39,6 +39,8 @@
 }
 
 .time-range-picker__input-shell {
+  overflow: hidden;
+  box-sizing: border-box;
   align-items: center;
   background: var(--trp-control);
   border: 1px solid var(--trp-border);
@@ -98,7 +100,7 @@
   color: var(--trp-text);
   flex: 1;
   font: inherit;
-  height: calc(var(--trp-control-height) - 2px);
+  height: 100%;
   line-height: var(--trp-line-height);
   min-width: 0;
   outline: 0;
@@ -348,7 +350,7 @@
 .time-range-picker__calendar-grid {
   display: grid;
   gap: 2px;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 
 .time-range-picker__calendar-grid > span,
@@ -420,7 +422,10 @@
   display: flex;
   inset: 0;
   justify-content: center;
-  padding-top: max(12px, env(safe-area-inset-top));
+  box-sizing: border-box;
+  height: 100dvh;
+  padding: max(12px, env(safe-area-inset-top)) env(safe-area-inset-right) 0
+    env(safe-area-inset-left);
   position: fixed;
   z-index: 100;
 }
@@ -428,13 +433,19 @@
 .time-range-picker__surface--mobile {
   border-bottom: 0;
   border-radius: 8px 8px 0 0;
-  max-height: calc(100dvh - max(12px, env(safe-area-inset-top)));
+  max-height: 100%;
+  box-sizing: border-box;
+  overscroll-behavior: contain;
   overflow: auto;
   padding-bottom: max(10px, env(safe-area-inset-bottom));
   width: 100%;
 }
 
 .time-range-picker__mobile-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--trp-background);
   align-items: center;
   border-bottom: 1px solid var(--trp-border);
   display: flex;
@@ -473,10 +484,6 @@
   width: 100%;
 }
 
-.time-range-picker__input-shell--sheet .time-range-picker__input {
-  height: 44px;
-}
-
 .time-range-picker--mobile .time-range-picker__cluster {
   width: 100%;
 }
@@ -486,13 +493,6 @@
   height: 44px;
   min-width: 0;
   width: auto;
-}
-
-.time-range-picker--mobile
-  .time-range-picker__cluster
-  > .time-range-picker__input-shell
-  .time-range-picker__input {
-  height: 44px;
 }
 
 .time-range-picker--mobile .time-range-picker__playback button {
@@ -527,7 +527,7 @@
   }
 }
 
-@media (max-width: 700px) {
+@media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
   .time-range-picker__cluster {
     width: 100%;
   }
@@ -539,10 +539,6 @@
     width: auto;
   }
 
-  .time-range-picker__cluster > .time-range-picker__input-shell .time-range-picker__input {
-    height: 44px;
-  }
-
   .time-range-picker__playback button {
     height: 44px;
     min-height: 44px;
@@ -551,6 +547,7 @@
   }
 
   .time-range-picker__surface--mobile .time-range-picker__panels {
+    grid-template-columns: minmax(0, 1fr);
     display: grid;
   }
 
@@ -582,4 +579,39 @@
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+.time-range-picker__input-shell input.time-range-picker__input {
+  box-sizing: border-box;
+  appearance: none;
+  min-width: 0;
+  min-height: 0;
+  max-height: 100%;
+  height: 100%;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.time-range-picker__input-shell--sheet input.time-range-picker__input {
+  font-size: 16px;
+}
+.time-range-picker__surface--mobile .time-range-picker__calendar-grid button {
+  min-width: 0;
+  width: 100%;
+}
+.time-range-picker__surface--desktop {
+  max-width: calc(100vw - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* Paint the mobile border inside the full 44px touch target. */
+.time-range-picker--mobile .time-range-picker__input-shell,
+.time-range-picker__input-shell--sheet {
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--trp-border);
+}
+.time-range-picker--mobile .time-range-picker__input-shell:focus-within,
+.time-range-picker__input-shell--sheet:focus-within {
+  box-shadow: inset 0 0 0 2px var(--trp-focus);
 }

@@ -1,0 +1,56 @@
+.next-day {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid #8197ae55;
+  border-radius: 10px;
+  padding: 14px;
+  margin: 10px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.next-day-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.next-day button {
+  min-height: 44px;
+  min-width: 48px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid #8197ae77;
+  cursor: pointer;
+}
+.next-day button[aria-pressed="true"] {
+  background: #28bca433;
+}
+.next-day-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+.next-day-grid b {
+  display: block;
+  font-size: 1.22rem;
+  font-variant-numeric: tabular-nums;
+}
+.next-day summary {
+  cursor: pointer;
+}
+.next-day-scroll {
+  overflow: auto;
+  max-height: 55dvh;
+}
+.next-day table {
+  width: 100%;
+  white-space: nowrap;
+  text-align: right;
+}
+.next-day :is(td, th) {
+  padding: 6px;
+  border-bottom: 1px solid #8197ae44;
+}

@@ -1,3 +1,4 @@
+import { OutlookPreview } from "./dashboard/NextDayOutlook";
 import { startRangeMeasurement } from "./dashboard/performance";
 import { chartMarkers } from "./dashboard/operations-timeline";
 import {
@@ -18,7 +19,7 @@ import {
 import { MobileDialog } from "./components/MobileDialog";
 import { DataLifecycleMessage } from "./components/DataLifecycleMessage";
 import { Button } from "./components/ui/button";
-import { loadSeries } from "./dashboard/api";
+import { loadPairedHeadroom, loadSeries } from "./dashboard/api";
 import { shouldCommitRequest } from "./dashboard/request-generation";
 import { rationalizeAlerts, type PublicAlert } from "./dashboard/alert-policy";
 import { chartDefinitions, chartGroups, seriesKey } from "./dashboard/chart-config";
@@ -811,15 +812,42 @@ export function App() {
     historyControllers.current.add(controller);
     setLoading(true);
     setRequestError(null);
-    void loadSeries(
-      requestedCharts,
-      resolvedTime,
-      state.compare,
-      state.customCompareSeconds,
-      controller.signal,
-      priorSeriesData,
-    )
-      .then((nextSeries) => {
+    const realtime =
+      selectedView !== "overview" &&
+      requestedCharts.some((chart) => chart.id === "capacity-headroom");
+    const paired =
+      realtime ||
+      (selectedView === "overview" && requestedCharts.some((chart) => chart.id === "supply-demand"))
+        ? loadPairedHeadroom(
+            resolvedTime,
+            state.compare,
+            state.customCompareSeconds,
+            controller.signal,
+            realtime,
+          ).catch(() => ({
+            points: [],
+            compare: [],
+            meta: { bucket_seconds: null },
+            error: "Matched observations unavailable",
+          }))
+        : null;
+    void Promise.all([
+      paired,
+      loadSeries(
+        requestedCharts,
+        resolvedTime,
+        state.compare,
+        state.customCompareSeconds,
+        controller.signal,
+        priorSeriesData,
+      ),
+    ])
+      .then(([headroom, nextSeries]) => {
+        if (headroom)
+          nextSeries.set(
+            realtime ? "capacity-headroom:headroom" : "overview-headroom:headroom",
+            headroom,
+          );
         if (
           !shouldCommitRequest(requestGeneration, requestGenerationRef.current, controller.signal)
         )
@@ -1287,6 +1315,7 @@ export function App() {
               config={ERCOT_TIME_RANGE_CONFIG}
               nowMs={clockMs}
               onCommit={(time) => setState((current) => ({ ...current, time }))}
+              portalClassName={light ? "picker-light" : ""}
               presentation={isMobile ? "mobile" : "desktop"}
               presets={ERCOT_DURATION_PRESETS}
               timezoneOptions={["America/Chicago", "UTC", "America/New_York"]}
@@ -1391,6 +1420,7 @@ export function App() {
               seriesData={overviewSeriesData}
               time={seriesTime}
             />
+            <OutlookPreview now={Math.floor(clockMs / 1000)} />
             <section className="homepage-events" aria-label="Operations context">
               <Button ref={eventsTriggerRef} onClick={() => setMobileDialog("events")}>
                 Operations messages · {events.length} in window

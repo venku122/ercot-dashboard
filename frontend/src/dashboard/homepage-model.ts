@@ -55,12 +55,13 @@ export function homepageSeries(data: Map<string, LoadedSeries>) {
     capacity.meta.bucket_seconds > 0 &&
     capacity.meta.bucket_seconds === demand.meta.bucket_seconds &&
     capacity.meta.bucket_seconds <= 300;
-  result.set("overview-headroom:headroom", {
-    points: native ? pairedDifference(capacity.points, demand.points) : [],
-    compare: native ? pairedDifference(capacity.compare, demand.compare) : [],
-    meta: { bucket_seconds: native ? (capacity.meta.bucket_seconds ?? null) : null },
-    error: null,
-  });
+  if (!data.has("overview-headroom:headroom"))
+    result.set("overview-headroom:headroom", {
+      points: native ? pairedDifference(capacity.points, demand.points) : [],
+      compare: native ? pairedDifference(capacity.compare, demand.compare) : [],
+      meta: { bucket_seconds: native ? (capacity.meta.bucket_seconds ?? null) : null },
+      error: null,
+    });
   const prc = data.get("capacity-headroom:prc");
   if (prc) result.set("overview-headroom:prc", prc);
   return result;
@@ -95,14 +96,28 @@ export function precedingObservation(
 }
 
 // Collection resolution is independent of a series' native publication cadence.
+const cadenceSeconds: Record<string, number> = {
+  frequency: 1,
+  pricing: 900,
+  "supply-demand:forecast-demand": 3600,
+  "generation-outages": 3600,
+  "weather-temperature": 3600,
+  "weather-wind": 3600,
+  "capacity-headroom": 60,
+  "time-error": 60,
+  "time-error-recovery": 60,
+  inertia: 60,
+  "dc-ties": 60,
+  "capacity-headroom:prc": 300,
+  "overview-headroom": 300,
+  "supply-demand": 300,
+};
+export function seriesCadence(chartId: string, id: string) {
+  return cadenceSeconds[`${chartId}:${id}`] ?? cadenceSeconds[chartId] ?? 300;
+}
 export function seriesGapSeconds(chartId: string, series: SeriesDefinition, loaded?: LoadedSeries) {
   const defaultGap = chartId === "frequency" ? 60 : 600;
-  const nativeCadence =
-    chartId === "pricing"
-      ? 900
-      : chartId === "supply-demand" && series.id === "forecast-demand"
-        ? 3600
-        : 0;
+  const nativeCadence = seriesCadence(chartId, series.id);
   return Math.max(defaultGap, nativeCadence * 1.5, (loaded?.meta.bucket_seconds ?? 0) * 2);
 }
 

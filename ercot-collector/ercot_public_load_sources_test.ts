@@ -383,3 +383,12 @@ Deno.test("market-day HE conversion has exact normal, spring, fall, and HE24 gol
     assertThrows(invalid, "ercot_public_load_target_timestamp_invalid");
   }
 });
+
+Deno.test("live STRING fields preserve the VARCHAR schema and values", async () => {
+  const payload = await jsonFixture("np3_565.sample.json");
+  const original = parseErcotPublicLoadPage("NP3-565-CD", payload);
+  const fields = payload.fields as Array<Record<string, unknown>>;
+  const field = fields.find((f) => f.dataType === "VARCHAR")!;
+  field.dataType = "STRING";
+  assertEquals(parseErcotPublicLoadPage("NP3-565-CD", payload).rows, original.rows);
+});

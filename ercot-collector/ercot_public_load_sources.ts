@@ -267,7 +267,8 @@ export function parseErcotPublicLoadPage(
     if (
       !isObject(rawField) ||
       rawField.name !== field.name ||
-      rawField.dataType !== field.dataType
+      (rawField.dataType !== field.dataType &&
+        !(rawField.dataType === "STRING" && field.dataType === "VARCHAR"))
     ) {
       schemaError();
     }

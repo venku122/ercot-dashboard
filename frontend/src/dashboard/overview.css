@@ -811,7 +811,8 @@ body:has([data-overview-theme="light"]) {
   --danger: #ab253b;
   --caution: #995300;
 }
-[data-overview-theme="light"] .time-range-picker {
+[data-overview-theme="light"] .time-range-picker,
+.time-range-picker__backdrop.picker-light {
   --trp-control: white;
   --trp-control-text: #28435d;
   --trp-border: #cad6e0;
@@ -888,7 +889,8 @@ body:has([data-overview-theme="light"]) {
 [data-overview-theme="light"]
   .compact-control-bar
   .time-range-picker
-  :is(input, .time-range-picker__playback button),
+  .time-range-picker__playback
+  button,
 [data-overview-theme="light"] .homepage-workspace .chart-actions summary {
   background: var(--surface);
   color: var(--ink);

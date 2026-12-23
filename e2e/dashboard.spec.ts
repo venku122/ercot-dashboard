@@ -1,3 +1,4 @@
+import { mockHeadroom } from "./mobile-fixtures";
 import { expect, test, type Page } from "@playwright/test";
 import { withCssPixelAlignment } from "./screenshot-alignment";
 
@@ -507,6 +508,13 @@ async function installApi(
       json: { aggregation: "average", end, metric, points, resolution, start, tags },
     });
   });
+  await mockHeadroom(
+    page,
+    scenario === "empty",
+    (i) =>
+      metricValue("ercot.supply_demand.available_capacity_mw", [], i, scenario) -
+      metricValue("ercot.supply_demand.demand_mw", [], i, scenario),
+  );
   await page.route("**/api/series/batch", async (route) => {
     if (scenario === "error") {
       await route.fulfill({ status: 503, body: "fixture upstream unavailable" });

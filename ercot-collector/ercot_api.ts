@@ -13,7 +13,7 @@ export type ErcotCredentials = {
   username: string;
   password: string;
   publicSubscriptionKey: string;
-  esrSubscriptionKey: string;
+  esrSubscriptionKey?: string;
 };
 
 export type ErcotClientOptions = {
@@ -584,6 +584,7 @@ export class ErcotApiClient {
       kind === "public"
         ? this.#credentials.publicSubscriptionKey
         : this.#credentials.esrSubscriptionKey;
+    if (!subscriptionKey) throw new ErcotApiError("ercot_invalid_credentials");
     let token = await this.#tokens.get();
     let unauthorizedRetried = false;
     let retry = 0;

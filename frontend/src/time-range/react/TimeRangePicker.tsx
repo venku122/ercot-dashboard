@@ -395,6 +395,49 @@ export function TimeRangePicker({
   };
 
   useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!open || !surface) return;
+    // WebKit can move focus to the body after clicking an option.
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        event.preventDefault();
+        close();
+      }
+    };
+    document.addEventListener("keydown", escape);
+    const viewport = window.visualViewport;
+    function fit() {
+      if (!surface) return;
+      const height = viewport?.height ?? window.innerHeight;
+      const top = viewport?.offsetTop ?? 0;
+      if (presentation === "mobile" && surface.parentElement) {
+        Object.assign(surface.parentElement.style, { height: `${height}px`, top: `${top}px` });
+      } else {
+        surface.style.transform = "";
+        const box = surface.getBoundingClientRect();
+        const dx = Math.max(
+          12 - box.left,
+          Math.min(0, document.documentElement.clientWidth - 12 - box.right),
+        );
+        surface.style.transform = `translateX(${dx}px)`;
+        surface.style.maxHeight = `${Math.max(0, height + top - box.top - 12)}px`;
+      }
+    }
+    fit();
+    window.addEventListener("resize", fit);
+    window.addEventListener("scroll", fit);
+    viewport?.addEventListener("resize", fit);
+    viewport?.addEventListener("scroll", fit);
+    return () => {
+      document.removeEventListener("keydown", escape);
+      window.removeEventListener("resize", fit);
+      window.removeEventListener("scroll", fit);
+      viewport?.removeEventListener("resize", fit);
+      viewport?.removeEventListener("scroll", fit);
+    };
+  }, [open, presentation, mode]);
+
+  useEffect(() => {
     if (!open) return;
     if (presentation === "mobile") {
       const previousOverflow = document.body.style.overflow;
