@@ -68,6 +68,7 @@ import type {
 } from "./types";
 
 type SeriesQuery = {
+  known?: string[];
   aggregation?: "minmax";
   id: string;
   max_points: number;
@@ -85,6 +86,8 @@ export type RankingRow = { tag: string; ts: number; value: number };
 export type TrendBaseline = Point | null;
 
 type SeriesResult = {
+  omitted?: number[];
+  blocks?: { id: string; points?: Point[] }[];
   error?: string;
   id: string;
   meta?: SeriesMeta;
@@ -119,6 +122,7 @@ type TileResult = {
 const CATALOG_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
 const RECENT_TILE_CACHE_TTL_MS = 30 * 1_000;
 const SEALED_TILE_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
+let bundleCache = new CanonicalUrlCache<TileResult[]>(96);
 let catalogCache = new CanonicalUrlCache<unknown>(4);
 let tileCache = new CanonicalUrlCache<TileResult>(512);
 let cacheFetchIdentity: typeof fetch | null = null;
@@ -127,6 +131,7 @@ let catalogFingerprint: string | null = null;
 export function resetCanonicalApiCachesForTests(): void {
   catalogCache.clear();
   tileCache.clear();
+  bundleCache.clear();
   catalogCache = new CanonicalUrlCache<unknown>(4);
   tileCache = new CanonicalUrlCache<TileResult>(512);
   cacheFetchIdentity = null;
@@ -137,6 +142,7 @@ function resetCachesForChangedTransport(): void {
   if (cacheFetchIdentity === fetch) return;
   catalogCache.clear();
   tileCache.clear();
+  bundleCache.clear();
   catalogFingerprint = null;
   cacheFetchIdentity = fetch;
 }
@@ -517,6 +523,7 @@ async function loadFixedSeriesFromTiles(
   const nextCatalogFingerprint = JSON.stringify(catalog);
   if (catalogFingerprint !== null && catalogFingerprint !== nextCatalogFingerprint) {
     tileCache.clear();
+    bundleCache.clear();
   }
   catalogFingerprint = nextCatalogFingerprint;
   const now = Math.floor(Date.now() / 1000);
@@ -576,7 +583,51 @@ async function loadFixedSeriesFromTiles(
     }
   }
   const tileByUrl = new Map<string, TileResult | Error>();
+  // A fresh manifest is required even for old history. Only the digest URL is immutable.
+  if (catalog.series.some((entry) => entry.key === "reserves.prc")) {
+    const groups: { entry: TileCatalogSeries; requests: TileRequest[] }[] = [];
+    for (const { entry, request } of requestByUrl.values()) {
+      const last = groups.at(-1);
+      if (
+        last &&
+        last.entry.key === entry.key &&
+        last.requests.length < 8 &&
+        last.requests.at(-1)?.tileEnd === request.tileStart
+      )
+        last.requests.push(request);
+      else groups.push({ entry, requests: [request] });
+    }
+    await mapWithConcurrency(groups, 6, async ({ entry, requests }) => {
+      if (requests.length < 2) return;
+      const path =
+        "/api/v2/history/" +
+        entry.key +
+        "/" +
+        requests.map((r) => [r.tileSpan, r.tileStart, r.lod].join(".")).join("~");
+      try {
+        const bundle = await bundleCache.get(
+          path,
+          async (shared) => {
+            const raw = await fetchJson<unknown>(path, { method: "GET" }, shared);
+            if (!Array.isArray(raw) || raw.length !== requests.length)
+              throw new Error("invalid_bundle");
+            return requests.map((req, i) => parseTileResult(raw[i], req, entry));
+          },
+          signal,
+          RECENT_TILE_CACHE_TTL_MS,
+        );
+        requests.forEach((req, i) =>
+          tileByUrl.set(req.url, assertCachedTileContext(bundle[i]!, req, entry)),
+        );
+      } catch (error) {
+        if (isAbortError(error, signal)) throw error;
+        // A concurrent correction or an older receiver can invalidate the URL.
+        // Fall through to individual canonical tiles.
+      }
+    });
+  }
   await mapWithConcurrency([...requestByUrl.entries()], 8, async ([url, context]) => {
+    if (tileByUrl.has(url)) return;
     try {
       const ttlMs =
         context.request.tileEnd <= now - 86_400
@@ -693,6 +744,24 @@ async function loadFixedSeriesFromTiles(
   return output;
 }
 
+export function projectedPoints(result: SeriesResult | undefined, blocks?: Map<string, Point[]>) {
+  if (!blocks) return result?.points ?? [];
+  const all = [...blocks.values()].flat();
+  if (!result?.omitted?.length) return all;
+  const skip = new Set(result.omitted);
+  return all.filter((_, i) => !skip.has(i));
+}
+export function restoreBlocks(result: SeriesResult | undefined, prior?: Map<string, Point[]>) {
+  if (!result?.blocks) return undefined;
+  const blocks = new Map<string, Point[]>();
+  for (const block of result.blocks) {
+    const points = block.points ?? prior?.get(block.id);
+    if (!points) throw new Error("missing_chart_block");
+    blocks.set(block.id, points);
+  }
+  return blocks;
+}
+
 export async function loadSeries(
   charts: ChartDefinition[],
   time: TimeState,
@@ -724,7 +793,7 @@ export async function loadSeries(
     for (const series of chart.series) {
       if (!series.metric) continue;
       const key = seriesKey(chart.id, series.id);
-      const prior = previousData.get(key)?.points ?? [];
+      const previous = previousData.get(key);
       const base = {
         metric: series.metric,
         tags: series.tags ?? [],
@@ -735,7 +804,8 @@ export async function loadSeries(
       queries.push({
         ...base,
         id: `${key}:current`,
-        since: Math.round(liveQuerySince(time, prior)),
+        since: Math.round(time.start),
+        known: Array.from(previous?.blocks?.keys() ?? []),
         stats_since: Math.round(time.start),
         until: Math.round(time.end),
       });
@@ -743,6 +813,7 @@ export async function loadSeries(
         queries.push({
           ...base,
           id: `${seriesKey(chart.id, series.id)}:compare`,
+          known: Array.from(previous?.comparisonBlocks?.keys() ?? []),
           since: Math.round(comparison.start),
           stats_since: Math.round(comparison.start),
           until: Math.round(comparison.end),
@@ -755,7 +826,7 @@ export async function loadSeries(
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ queries }),
+      body: JSON.stringify({ queries, blocks: 1 }),
     },
     signal,
   );
@@ -767,11 +838,18 @@ export async function loadSeries(
       if (!series.metric) continue;
       const current = byId.get(`${key}:current`);
       const comparisonResult = byId.get(`${key}:compare`);
-      const prior = previousData.get(key)?.points ?? [];
-      const merged = mergePoints(prior, current?.points ?? [], time.start, time.end);
+      const previous = previousData.get(key);
+      const blocks = restoreBlocks(current, previous?.blocks);
+      const comparisonBlocks = restoreBlocks(comparisonResult, previous?.comparisonBlocks);
+      // The ordered manifest replaces the full prior coverage, including
+      // corrected buckets and newly empty ranges. Never splice different LODs.
+      const points = projectedPoints(current, blocks);
+      const comparePoints = projectedPoints(comparisonResult, comparisonBlocks);
       output.set(key, {
-        points: merged,
-        compare: alignComparisonForMode(comparisonResult?.points ?? [], compare, comparison.offset),
+        ...(blocks ? { blocks } : {}),
+        ...(comparisonBlocks ? { comparisonBlocks } : {}),
+        points: mergePoints([], points, time.start, time.end),
+        compare: alignComparisonForMode(comparePoints, compare, comparison.offset),
         error: current?.error ?? null,
         meta: current?.meta ?? {},
       });

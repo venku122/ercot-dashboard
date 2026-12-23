@@ -1,3 +1,4 @@
+import gzip
 import importlib.util
 from concurrent.futures import ThreadPoolExecutor
 import io
@@ -1455,6 +1456,8 @@ class HttpQueryBoundsTests(unittest.TestCase):
                 del server.DB_LOCAL.conn
         self.assertEqual(handler.response_status, expected_status)
         response_body = handler.wfile.getvalue()
+        if handler.response_headers.get("Content-Encoding") == "gzip":
+            response_body = gzip.decompress(response_body)
         result = (
             json.loads(response_body) if response_body else None,
             handler.response_headers,
@@ -1484,11 +1487,98 @@ class HttpQueryBoundsTests(unittest.TestCase):
             self.assertEqual(ready["last_realtime_success"], 100)
             self.assertEqual(ready["last_realtime_report"], 110)
 
+    def test_live_blocks_reuse_correction_and_legacy_parity(self):
+        metric = "ercot.Frequency.Current_Frequency"
+        points = [{"timestamp": 100000+i*60, "value": i%11, "dedupe_key": f"p{i}"}
+                  for i in range(5000)]
+        self.ingest_metric(metric, [], points)
+        q = dict(id="freq", metric=metric, tags=[], since=100003, until=399925,
+                 max_points=1200)
+        def read(blocks):
+            result, _ = self.invoke("POST", "/api/series/batch", {"queries":[q], "blocks": blocks})
+            return result["series"][0]
+        for mode in ("minmax", "average"):
+            q["aggregation"] = mode
+            known = {}
+            for i in range(3):
+                q["known"] = list(known)
+                item = read(1)
+                if i == 1:
+                    self.assertTrue(any("points" not in b for b in item["blocks"]))
+                known.update({b["id"]:b["points"] for b in item["blocks"] if "points" in b})
+                data = [p for b in item["blocks"] for p in known[b["id"]]]
+                omitted = set(item["omitted"])
+                legacy = read(0)
+                self.assertEqual(legacy["points"], [p for j,p in enumerate(data) if j not in omitted])
+                for key, value in legacy["meta"]["stats"].items():
+                    self.assertAlmostEqual(value, item["meta"]["stats"][key], places=6)
+                if i == 0:
+                    q.update(since=q["since"]+30,until=q["until"]+30)
+                if i == 1:
+                    changed = self.ingest_metric(metric, [], [dict(points[1200], value=200+i+(mode=="average"))])
+                    self.app.cache.invalidate_changes(changed["changes"])
+            self.assertGreaterEqual(item["meta"]["stats"]["maximum"],201)
+
+    def test_versioned_history_corrects_and_rejects_bad_ranges(self):
+        metric = "ercot_ancillary.prc"
+        tags = ["group:ercotWidePhysicalResponsiveCapabilityGroup"]
+        def add(value):
+            result = self.ingest_metric(metric,tags,[dict(timestamp=90000,value=value,dedupe_key="prc")])
+            self.app.cache.invalidate_changes(result["changes"])
+        add(91)
+        root = "/api/v2/history/reserves.prc/"
+        url = root + "1d.86400.15m~1d.172800.native"
+        _, headers = self.invoke("GET", url, expected_status=302)
+        self.assertEqual(headers["Cache-Control"],"no-store")
+        resource = headers["Location"]
+        items, headers = self.invoke("GET",resource)
+        self.assertIn("immutable",headers["Cache-Control"])
+        self.assertEqual(len(items),2)
+        self.assertEqual(items[0]["buckets"][0]["state"]["last_value"],91)
+        add(92)
+        _, headers = self.invoke("GET", url, expected_status=302)
+        self.assertNotEqual(headers["Location"],resource)
+        self.invoke("GET",resource,expected_status=409)
+        for path in ["1d.1.native","1d.0.native~1d.0.native","1h.0.bogus",
+                     "~".join(f"1h.{i*3600}.native" for i in range(9))]:
+            self.invoke("GET",root+path,expected_status=400)
+
+    def test_anonymous_telemetry_is_bounded(self):
+        body = dict(device="mobile", window="day", values={"chart":461})
+        self.invoke("POST","/api/v1/performance",body)
+        for invalid in [dict(body,device="unknown"),dict(body,values={"url":123}),
+                        dict(body,values={"chart":-1}),dict(body,values={"chart":True})]:
+            self.invoke("POST","/api/v1/performance",invalid,expected_status=400)
+        self.assertEqual(dict(self.app.cache.diagnostics.histograms),{"mobile.day.chart.500":1})
+
+    def test_history_churn_protects_live_cache(self):
+        cache=server.Cache(60, max_entries=32)
+        cache.set("plot:current",42)
+        cache.set("latest_batch:current",43)
+        for i in range(80):
+            cache.set(f"tile:{i}",i)
+        self.assertEqual(cache.get("plot:current"),42)
+        self.assertEqual(cache.get("latest_batch:current"),43)
+        self.assertEqual(cache.stats()["entries"],32)
+
+
     def test_status_reuses_counts_but_not_live_diagnostics(self):
-        first, _ = self.invoke("GET", "/api/status")
-        with mock.patch.object(server, "normalized_series_readiness", side_effect=AssertionError):
-            second, _ = self.invoke("GET", "/api/status")
-        self.assertEqual(first["counts_as_of"], second["counts_as_of"])
+        gate = threading.Event()
+        def slow():
+            gate.wait(timeout=2)
+            return {"rows": 42, "counts_as_of": 100}
+        with mock.patch.object(server,"diagnostic_counts",side_effect=slow) as loader:
+            first, _ = self.invoke("GET", "/api/status")
+            self.assertTrue(first["refreshing"])
+            self.assertIsNone(first["rows"])
+            gate.set()
+            for _ in range(100):
+                second, _ = self.invoke("GET", "/api/status")
+                if not second["refreshing"]:
+                    break
+                time.sleep(0.005)
+            self.assertEqual(second["rows"],42)
+            self.assertEqual(loader.call_count,1)
 
     def test_active_notices_outlive_window_expire_and_cancel(self):
         now = server.now_ts()

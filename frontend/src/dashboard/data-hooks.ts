@@ -267,6 +267,7 @@ function errorMessage(errors: unknown[]): string | null {
 }
 
 export function useOverviewData({
+  weatherEnabled = false,
   enabled,
   eventsEnabled,
   overviewQueries,
@@ -274,6 +275,7 @@ export function useOverviewData({
 }: {
   enabled: boolean;
   eventsEnabled: boolean;
+  weatherEnabled?: boolean;
   overviewQueries: readonly LatestQuery[];
   time: TimeState;
 }) {
@@ -282,9 +284,9 @@ export function useOverviewData({
       ...overviewQueries,
       ...derivedLatestQueries,
       ...healthLatestQueries,
-      ...weatherLatestQueries,
+      ...(weatherEnabled ? weatherLatestQueries : []),
     ],
-    [overviewQueries],
+    [overviewQueries, weatherEnabled],
   );
   const fastQueries = useMemo(
     () => allLatestQueries.filter((query) => fastQueryIds.has(query.id)),

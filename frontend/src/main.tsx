@@ -1,8 +1,10 @@
+import { observeDashboard } from "./dashboard/performance";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
 import "./styles.css";
 
+observeDashboard();
 const root = document.getElementById("root");
 
 if (!root) {

@@ -1,3 +1,4 @@
+import { supplyReady } from "./performance";
 import type { ChartMarker } from "./operations-timeline";
 import "chartjs-adapter-date-fns";
 
@@ -189,6 +190,7 @@ export function ChartCard({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const cursorLineRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<ChartJs<"line"> | null>(null);
+  const [tableOpen, setTableOpen] = useState(false);
   const accessibleDataRef = useRef<HTMLDetailsElement>(null);
   const inspectTriggerRef = useRef<HTMLButtonElement>(null);
   const cursorTimestamp = useRef<number | null>(null);
@@ -602,6 +604,8 @@ export function ChartCard({
     canvas.dataset["chartReady"] = dynamic.current.datasets.some((dataset) => dataset.data.length)
       ? "true"
       : "false";
+    if (chart.id === "supply-demand" && canvas.dataset["chartReady"] === "true")
+      supplyReady(time.rangeSeconds);
     const initialCursor = chartCoordinator.snapshot();
     cursorTimestamp.current = initialCursor.timestamp;
     cursorByChart.set(instance, initialCursor.timestamp);
@@ -688,6 +692,8 @@ export function ChartCard({
       ? "true"
       : "false";
     window.__ercotChartLifecycle ??= { constructed: 0, destroyed: 0, updated: 0 };
+    if (chart.id === "supply-demand" && instance.canvas.dataset["chartReady"] === "true")
+      supplyReady(time.rangeSeconds);
     window.__ercotChartLifecycle.updated += 1;
   }, [datasets, markers, seriesData, time.end, time.start, chart.zeroCentered]);
 
@@ -731,8 +737,7 @@ export function ChartCard({
   function renderLegend(series: (typeof visibleSeries)[number], expanded: boolean) {
     const key = seriesKey(chart.id, series.id);
     const loaded = seriesData.get(key);
-    const sampled = seriesStats(loaded?.points ?? []);
-    const stats = loaded?.meta.stats ?? { ...sampled, energy_mwh: null };
+    const stats = loaded?.meta.stats ?? { ...seriesStats(loaded?.points ?? []), energy_mwh: null };
     const hidden = hiddenSeries.has(key);
     const selected =
       !hidden &&
@@ -1066,6 +1071,12 @@ export function ChartCard({
         </div>
       )}
 
+      {!hasData && lifecycleState === "loading" && presentation === "overview" && !inspect && (
+        <>
+          <div aria-hidden="true" className="legend-reservation" />
+          <div aria-hidden="true" className="table-reservation" />
+        </>
+      )}
       {hasData ? (
         <div className={`series-legend legend-${legendMode}`}>
           {legendMode === "expanded" ? (
@@ -1097,65 +1108,73 @@ export function ChartCard({
         </p>
       ) : null}
       {hasData ? (
-        <details className="accessible-data" ref={accessibleDataRef}>
+        <details
+          onToggle={(e) => setTableOpen(e.currentTarget.open)}
+          className="accessible-data"
+          ref={accessibleDataRef}
+        >
           <summary>Accessible data table</summary>
-          {visibleSeries.map((series) => {
-            const loaded = seriesData.get(seriesKey(chart.id, series.id));
-            const points = loaded?.points ?? [];
-            const gaps = chartGaps(points, seriesGapSeconds(chart.id, series, loaded));
-            return (
-              <div key={series.id}>
-                <p>
-                  {series.label} · showing {Math.min(points.length, 250)} of {points.length} plotted
-                  values · {gaps.length} internal chart gaps
-                </p>
-                {gaps.length > 0 ? (
-                  <details>
-                    <summary>Gap ranges for {series.label}</summary>
-                    <ul>
-                      {gaps.map(({ start, end }) => (
-                        <li key={start}>
-                          {evidenceTime(start)} to {evidenceTime(end)}
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                ) : null}
+          {tableOpen && (
+            <>
+              {visibleSeries.map((series) => {
+                const loaded = seriesData.get(seriesKey(chart.id, series.id));
+                const points = loaded?.points ?? [];
+                const gaps = chartGaps(points, seriesGapSeconds(chart.id, series, loaded));
+                return (
+                  <div key={series.id}>
+                    <p>
+                      {series.label} · showing {Math.min(points.length, 250)} of {points.length}{" "}
+                      plotted values · {gaps.length} internal chart gaps
+                    </p>
+                    {gaps.length > 0 ? (
+                      <details>
+                        <summary>Gap ranges for {series.label}</summary>
+                        <ul>
+                          {gaps.map(({ start, end }) => (
+                            <li key={start}>
+                              {evidenceTime(start)} to {evidenceTime(end)}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    ) : null}
+                  </div>
+                );
+              })}
+              <p>
+                Times are Central with UTC offsets. Gaps reflect the displayed resolution.
+                Aggregates can hide shorter gaps.
+              </p>
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Series</th>
+                      <th>Timestamp</th>
+                      <th>Value</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleSeries.flatMap((series) =>
+                      (seriesData.get(seriesKey(chart.id, series.id))?.points ?? [])
+                        .slice(-250)
+                        .map(([timestamp, value]) => (
+                          <tr key={`${series.id}:${timestamp}`}>
+                            <td>{series.label}</td>
+                            <td>
+                              <time dateTime={new Date(timestamp * 1000).toISOString()}>
+                                {evidenceTime(timestamp)}
+                              </time>
+                            </td>
+                            <td>{formatValue(value, chart.unit)}</td>
+                          </tr>
+                        )),
+                    )}
+                  </tbody>
+                </table>
               </div>
-            );
-          })}
-          <p>
-            Times are Central with UTC offsets. Gaps reflect the displayed resolution. Aggregates
-            can hide shorter gaps.
-          </p>
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Series</th>
-                  <th>Timestamp</th>
-                  <th>Value</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleSeries.flatMap((series) =>
-                  (seriesData.get(seriesKey(chart.id, series.id))?.points ?? [])
-                    .slice(-250)
-                    .map(([timestamp, value]) => (
-                      <tr key={`${series.id}:${timestamp}`}>
-                        <td>{series.label}</td>
-                        <td>
-                          <time dateTime={new Date(timestamp * 1000).toISOString()}>
-                            {evidenceTime(timestamp)}
-                          </time>
-                        </td>
-                        <td>{formatValue(value, chart.unit)}</td>
-                      </tr>
-                    )),
-                )}
-              </tbody>
-            </table>
-          </div>
+            </>
+          )}
         </details>
       ) : null}
     </article>

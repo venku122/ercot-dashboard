@@ -100,6 +100,8 @@ export type SeriesMeta = {
 };
 
 export type LoadedSeries = {
+  blocks?: Map<string, Point[]>;
+  comparisonBlocks?: Map<string, Point[]>;
   compare: Point[];
   error: string | null;
   meta: SeriesMeta;
