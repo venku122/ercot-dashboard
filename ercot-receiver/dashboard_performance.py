@@ -108,6 +108,7 @@ class Diagnostics:
         self.lock = threading.Lock()
         self.snapshot = {"rows": None, "counts_as_of": None, "normalized_series": None}
         self.running = False
+        self.worker = None
         self.next_check = 0
         self.histograms = Counter()
 
@@ -132,7 +133,8 @@ class Diagnostics:
         with self.lock:
             if not self.running and time.monotonic() >= self.next_check:
                 self.running = True
-                threading.Thread(target=self._update, args=(load,), daemon=True).start()
+                self.worker = threading.Thread(target=self._update, args=(load,), daemon=True)
+                self.worker.start()
             return {**self.snapshot, "refreshing": self.running, "browser_histograms": dict(self.histograms)}
 
     def _update(self, load):

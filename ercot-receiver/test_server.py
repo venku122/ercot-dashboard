@@ -1414,6 +1414,11 @@ class HttpQueryBoundsTests(unittest.TestCase):
         )()
 
     def tearDown(self):
+        # A status read returns before the background SQLite snapshot completes.
+        worker = self.app.cache.diagnostics.worker
+        if worker is not None:
+            worker.join(timeout=5)
+            self.assertFalse(worker.is_alive())
         conn = getattr(server.DB_LOCAL, "conn", None)
         if conn is not None:
             conn.close()
