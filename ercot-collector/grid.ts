@@ -1,8 +1,22 @@
 // deno run --allow-net --allow-env examples/emit-metrics.ts
 
-import { fetch, headers, runMetricsLoop, type NormalizedMetric } from "./_lib.ts";
+import {
+  fetch,
+  headers,
+  runSourceLoop,
+  payloadHash,
+  type SourceResult,
+  type NormalizedMetric,
+} from "./_lib.ts";
+import { coverage, finiteReading, identify, publishedAt } from "./accuracy.ts";
+const url = "https://www.ercot.com/content/cdr/html/real_time_system_conditions.html";
 export async function start() {
-  await runMetricsLoop(grabUserMetrics, 1, "ercot_realtime");
+  await runSourceLoop({
+    sourceId: "ercot_realtime",
+    displayName: "ERCOT real time",
+    expectedIntervalSeconds: 60,
+    gather: async () => parseGrid(await (await fetch(url, headers("text/html"))).text()),
+  });
 }
 if (import.meta.main) start();
 
@@ -52,8 +66,8 @@ function parseGridMetrics(body: string, capturedAt: number): NormalizedMetric[] 
     if (!value || !section) continue;
 
     const label = stripTags(value[1]);
-    const parsedValue = Number.parseFloat(stripTags(value[2]).replace(/,/g, ""));
-    if (!Number.isFinite(parsedValue)) continue;
+    const parsedValue = finiteReading(stripTags(value[2]));
+    if (parsedValue === null) continue;
 
     if (section === "DC Tie Flows") {
       metrics.push({
@@ -91,20 +105,28 @@ function validateNetLoadQuartet(metrics: readonly NormalizedMetric[]): void {
   }
 }
 
-async function grabUserMetrics(): Promise<NormalizedMetric[]> {
-  const body = await fetch(
-    "https://www.ercot.com/content/cdr/html/real_time_system_conditions.html",
-    headers("text/html"),
-  ).then((x) => x.text());
-
-  const capturedAt = Math.floor(Date.now() / 1000);
-  const metrics = parseGridMetrics(body, capturedAt);
-  if (!metrics.length) throw new Error("ercot_realtime_parse_empty");
-  validateNetLoadQuartet(metrics);
-
-  console.log(new Date(), "grid", metrics[0]?.points[0]?.value);
-
-  return metrics;
+export async function parseGrid(
+  body: string,
+  retrieved = Math.floor(Date.now() / 1000),
+): Promise<SourceResult> {
+  const ts = publishedAt(body, retrieved);
+  const metrics = parseGridMetrics(body, ts);
+  const fields: Record<string, number | null> = {};
+  for (const name of [...NET_LOAD_QUARTET, "ercot.Frequency.Current_Frequency"]) {
+    const count = metrics.filter((m) => m.metric_name === name).length;
+    if (count > 1) throw new Error("ercot_realtime_net_load_contract_duplicate");
+    fields[name] = count ? ts : null;
+  }
+  if (!Object.values(fields).some(Boolean)) throw new Error("ercot_realtime_parse_empty");
+  return {
+    metrics: identify("ercot_realtime", metrics),
+    events: [],
+    sourceTimestamp: ts,
+    dataTimestamp: ts,
+    payloadHash: await payloadHash(metrics),
+    diagnostics: coverage(fields, ts),
+    provenance: { time_basis: "publication", source_url: url },
+  };
 }
 
 export { parseGridMetrics, validateNetLoadQuartet };

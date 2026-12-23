@@ -9,7 +9,7 @@ CADENCE = {
     "ercot_realtime": 60, "operations_messages": 180, "ercot_ancillary": 300,
     "energy_storage": 300, "fuel_mix": 300, "generation_outages": 300,
     "supply_demand": 300, "wind_solar": 300, "ercot_eea": 600,
-    "ercot_pricing": 900, "metar": 1800,
+    "ercot_pricing": 300, "metar": 1800,
 }
 
 
@@ -26,6 +26,8 @@ def problems(payload, now):
         if not row:
             failures.append(f"{name} missing")
             continue
+        if row.get("missing_fields"):
+            failures.append(f"{name} missing required fields")
         if not recent(row.get("last_success_ts"), max(300, cadence * 3)):
             failures.append(f"{name} no recent successful collection")
         if not recent(row.get("updated_at"), max(300, cadence * 3)):

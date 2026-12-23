@@ -1,3 +1,4 @@
+import { identify } from "./accuracy.ts";
 // deno run --allow-net --allow-env examples/emit-metrics.ts
 
 const ids = [
@@ -17,9 +18,14 @@ const ids = [
   "KTKI",
 ];
 
-import { runMetricsLoop, type NormalizedMetric, headers, fetch } from "./_lib.ts";
+import { payloadHash, runSourceLoop, type NormalizedMetric, headers, fetch } from "./_lib.ts";
 export async function start() {
-  await runMetricsLoop(grabUserMetrics, 30, "metar");
+  await runSourceLoop({
+    sourceId: "metar",
+    displayName: "METAR",
+    expectedIntervalSeconds: 1800,
+    gather: grabUserMetrics,
+  });
 }
 if (import.meta.main) start();
 
@@ -37,15 +43,26 @@ export type MetarEntry = {
 const HPA_TO_INHG = 0.0295299830714;
 const KNOTS_TO_MPH = 1.15078;
 
-async function grabUserMetrics(): Promise<NormalizedMetric[]> {
+async function grabUserMetrics() {
   const url = `https://aviationweather.gov/api/data/metar?ids=${ids.join(",")}&format=json`;
   const body = (await fetch(url, headers("application/json")).then((resp) =>
     resp.json(),
   )) as MetarEntry[];
 
-  const metrics = parseMetar(body);
-  console.log(new Date(), "METAR", metrics[0]?.tags);
-  return metrics;
+  const metrics = identify(
+    "metar",
+    parseMetar(body.filter((e) => Number.isSafeInteger(e.obsTime) && Number(e.obsTime) > 0)),
+  );
+  const ts = Math.max(...metrics.flatMap((m) => m.points.map((p) => p.timestamp!)));
+  if (!Number.isFinite(ts)) throw new Error("metar_missing_observation");
+  return {
+    metrics,
+    events: [],
+    sourceTimestamp: ts,
+    dataTimestamp: ts,
+    payloadHash: await payloadHash(body),
+    provenance: { time_basis: "observation", source_url: url },
+  };
 }
 
 export function parseMetar(body: MetarEntry[]): NormalizedMetric[] {

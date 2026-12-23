@@ -1,3 +1,4 @@
+import { coverage } from "./accuracy.ts";
 import {
   epochSeconds,
   fetch,
@@ -29,6 +30,7 @@ export async function parseGenerationOutages(payload: OutagePayload): Promise<So
   const sourceTimestamp = parseErcotTimestamp(payload.lastUpdated);
   const rows = { ...payload.previous, ...payload.current };
   const metrics: NormalizedMetric[] = [];
+  const fields: Record<string, number | null> = {};
   for (const category of CATEGORIES) {
     for (const outageType of OUTAGE_TYPES) {
       const points = Object.entries(rows)
@@ -40,6 +42,7 @@ export async function parseGenerationOutages(payload: OutagePayload): Promise<So
           return [{ timestamp: epochSeconds(epoch), value: numeric(value, outageType) }];
         })
         .sort((left, right) => left.timestamp - right.timestamp);
+      fields[category + "_" + outageType] = points.at(-1)?.timestamp ?? null;
       if (!points.length) continue;
       metrics.push(
         metricSeries(SOURCE_ID, "ercot.generation_outages.mw", points, [
@@ -58,7 +61,12 @@ export async function parseGenerationOutages(payload: OutagePayload): Promise<So
     events: [],
     sourceTimestamp,
     payloadHash: await payloadHash(payload),
-    diagnostics: { rows: Object.keys(rows).length, categories: CATEGORIES },
+    dataTimestamp: Math.max(...Object.keys(rows).map((key) => epochSeconds(key))),
+    diagnostics: {
+      ...coverage(fields, Math.max(...Object.keys(rows).map((key) => epochSeconds(key)))),
+      rows: Object.keys(rows).length,
+      categories: CATEGORIES,
+    },
   };
 }
 

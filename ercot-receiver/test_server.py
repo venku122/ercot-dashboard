@@ -972,6 +972,18 @@ class SourceHealthAndBoundsTests(unittest.TestCase):
         self.conn.close()
         self.tmp.cleanup()
 
+    def test_partial_report_preserves_field_age_until_recovery(self):
+        for t, missing in [(10000, []), (10300, ["capacity"]), (10600, [])]:
+            server.update_source_health(self.conn, dict(
+                source_id="supply_demand", display_name="Supply", expected_interval_seconds=300,
+                attempted_at=t, success=True, source_timestamp_ts=t, data_timestamp_ts=t,
+                diagnostics=dict(field_times=dict(capacity=None if missing else t, demand=t),
+                                 missing_fields=missing)), current_ts=t)
+            row = server.list_source_health(self.conn, current_ts=t)[0]
+            self.assertEqual(row["field_last_observed"]["capacity"], 10000 if missing else t)
+            self.assertEqual(row["missing_fields"], missing)
+            self.assertEqual(row["state"], "delayed" if missing else "healthy")
+
     def attempt(self, timestamp, success=True):
         server.update_source_health(
             self.conn,
@@ -1521,6 +1533,30 @@ class HttpQueryBoundsTests(unittest.TestCase):
         body, _ = self.invoke("GET", "/api/v1/events?active=1")
         self.assertEqual([e["dedupe_key"] for e in body["events"]], ["reissue", "valid"])
         self.assertEqual(self.invoke("GET", "/api/v1/events")[0]["count"], 9)
+
+    def test_gap_replay_corrections_and_point_history(self):
+        metric, tag = "ercot.pricing", "ercot_region:HB_HOUSTON"
+        self.ingest_metric(metric, [tag], [{"timestamp":90150,"value":8}])
+        def write(ts, value, day=None, publication=94000):
+            origin = dict(source_id="ercot_pricing", retrieved_at=95000,
+                          time_basis="interval_end", published_at=publication,
+                          payload_hash="a"*64, archive_day=day)
+            return server.ingest_metrics(server.get_db(), [dict(metric_name=metric, tags=[tag],
+                provenance=origin, points=[dict(timestamp=ts, value=value, dedupe_key=str(ts))])],
+                current_ts=96000)
+        for t in [89100,90000]:
+            self.assertEqual(write(t, 3, "19700101")["unchanged"], 1)
+        self.assertEqual(write(90900, -2, "19700101")["inserted"], 1)
+        self.assertEqual(write(90900, 5, "19700101")["unchanged"], 1)
+        self.assertEqual(write(90900, 0, publication=94500)["updated"], 1)
+        self.assertEqual(write(90900, -9)["unchanged"], 1)
+        self.assertEqual(write(90901, 4)["invalid"], 1)
+        url = f"/api/v1/point-history?metric={metric}&tag={tag}&ts="
+        data, _ = self.invoke("GET", url+"90900")
+        self.assertEqual([r["value"] for r in data["history"]], [0,-2])
+        self.assertEqual(data["history"][1]["archive_day"], "19700101")
+        legacy, _ = self.invoke("GET", url+"90150")
+        self.assertEqual(legacy["history"][0]["time_basis"], "legacy_capture")
 
     def ingest_metric(self, metric, tags, points):
         conn = sqlite3.connect(server.DB_PATH)

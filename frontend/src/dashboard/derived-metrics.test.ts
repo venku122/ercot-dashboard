@@ -42,6 +42,15 @@ function normalInputs() {
 }
 
 describe("derived grid metrics", () => {
+  it("withholds mixed-time reserve, utilization and generation ratios", () => {
+    const inputs = normalInputs();
+    inputs.latest.set("capacity", { ts: now - 60, value: 90000 });
+    inputs.latest.set("fuel-solar", { ts: now - 90, value: 10000 });
+    const result = buildDerivedMetrics(inputs);
+    for (const name of ["reserve-margin", "capacity-utilization", "renewable-share"]) {
+      expect(result.find((r) => r.id === name)?.available).toBe(false);
+    }
+  });
   it("defines the seven additional latest queries once", () => {
     expect(derivedLatestQueries.map((query) => query.id)).toEqual([
       "fuel-natural-gas",

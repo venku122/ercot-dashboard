@@ -95,7 +95,7 @@ export function buildDerivedMetrics({
   const capacity = freshLatestPoint(latest.get("capacity"), now);
   const reserveFormula = "(available capacity − demand) ÷ demand × 100";
   const reserve =
-    demand && capacity && demand.value > 0
+    demand && capacity && demand.ts === capacity.ts && demand.value > 0
       ? {
           available: true,
           detail: "Available capacity remaining above current demand.",
@@ -109,7 +109,7 @@ export function buildDerivedMetrics({
 
   const utilizationFormula = "demand ÷ available capacity × 100";
   const utilization =
-    demand && capacity && capacity.value > 0
+    demand && capacity && demand.ts === capacity.ts && capacity.value > 0
       ? {
           available: true,
           detail: "Share of currently available capacity serving demand.",
@@ -131,7 +131,7 @@ export function buildDerivedMetrics({
   ] as const;
   const fuels = fuelIds.map((id) => freshLatestPoint(latest.get(id), now));
   const renewableFormula = "(wind + solar) ÷ total reported fuel generation × 100";
-  const totalFuel = fuels.every(Boolean)
+  const totalFuel = fuels.every((point) => point && point.ts === fuels[0]?.ts)
     ? fuels.reduce((total, point) => total + (point?.value ?? 0), 0)
     : null;
   const wind = fuels[1];

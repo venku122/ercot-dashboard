@@ -118,6 +118,11 @@ export type EventRecord = {
 };
 
 export type SourceHealth = {
+  provenance?: { retrieved_at?: number; time_basis?: string } | null;
+  updated_at?: number;
+  field_last_observed?: Record<string, number>;
+  missing_fields?: string[];
+
   age_seconds: number | null;
   consecutive_failures: number;
   display_name: string;

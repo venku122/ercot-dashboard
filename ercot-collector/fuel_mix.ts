@@ -1,3 +1,4 @@
+import { coverage, finiteReading } from "./accuracy.ts";
 import {
   fetch,
   headers,
@@ -32,9 +33,10 @@ export async function parseFuelMix(payload: FuelPayload): Promise<SourceResult> 
     for (const [rawTimestamp, fuels] of Object.entries(day)) {
       const timestamp = parseErcotTimestamp(rawTimestamp);
       for (const [fuel, values] of Object.entries(fuels)) {
-        if (values.gen === undefined || values.gen === null) continue;
+        const generation = finiteReading(values.gen);
+        if (generation === null) continue;
         const points = byFuel.get(fuel) ?? [];
-        points.push({ timestamp, value: numeric(values.gen, "fuel_generation") });
+        points.push({ timestamp, value: generation });
         byFuel.set(fuel, points);
       }
     }
@@ -65,7 +67,27 @@ export async function parseFuelMix(payload: FuelPayload): Promise<SourceResult> 
     sourceTimestamp,
     dataTimestamp,
     payloadHash: await payloadHash(payload),
-    diagnostics: { fuels: byFuel.size, generationPoints: [...byFuel.values()].flat().length },
+    diagnostics: {
+      ...coverage(
+        Object.fromEntries(
+          ["natural_gas", "solar", "wind", "coal_and_lignite", "nuclear", "power_storage"].map(
+            (fuel) => [
+              fuel,
+              metrics
+                .find(
+                  (m) =>
+                    m.metric_name === "ercot.fuel_mix.generation_mw" &&
+                    m.tags?.includes("fuel:" + fuel),
+                )
+                ?.points.at(-1)?.timestamp ?? null,
+            ],
+          ),
+        ),
+        dataTimestamp,
+      ),
+      fuels: byFuel.size,
+      generationPoints: [...byFuel.values()].flat().length,
+    },
   };
 }
 

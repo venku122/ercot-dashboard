@@ -1,3 +1,4 @@
+import { coverage } from "./accuracy.ts";
 import {
   epochSeconds,
   fetch,
@@ -116,7 +117,22 @@ export async function parseWindSolar(
     sourceTimestamp,
     dataTimestamp: awaitingActuals ? null : Math.max(...actualTimestamps),
     payloadHash: await payloadHash(payload),
-    diagnostics: { rows: Object.keys(rows).length, awaiting_actuals: awaitingActuals },
+    diagnostics: {
+      rows: Object.keys(rows).length,
+      awaiting_actuals: awaitingActuals,
+      ...(awaitingActuals
+        ? {}
+        : coverage(
+            Object.fromEntries(
+              ["wind", "solar"].map((resource) => [
+                resource,
+                actualMetrics.find((m) => m.tags?.includes("resource:" + resource))?.points.at(-1)
+                  ?.timestamp ?? null,
+              ]),
+            ),
+            Math.max(...actualTimestamps),
+          )),
+    },
   };
 }
 
