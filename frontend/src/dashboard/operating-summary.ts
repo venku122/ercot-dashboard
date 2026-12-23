@@ -12,6 +12,7 @@ export type OperatingSummary = {
   coreObservedAt: number | null;
   operatingDetail: string;
   operatingLabel: string;
+  eeaLevel: number | null;
   operatingState: OperatingState;
   optionalProblemCount: number;
 };
@@ -27,13 +28,18 @@ function isProblem(source: SourceHealth) {
   return source.state === "failed" || source.state === "stale";
 }
 
-function activeOperationalEvent(events: readonly EventRecord[]) {
+function activeOperationalEvent(events: readonly EventRecord[], now: number) {
   return events
     .filter(isPublicOperationsEvent)
     .filter((event) => {
       const status = event.status?.trim().toLowerCase() ?? "";
       const severity = event.severity?.trim().toLowerCase() ?? "";
-      return status === "active" && ["emergency", "warning", "watch"].includes(severity);
+      return (
+        event.starts_at <= now &&
+        (event.ends_at == null || event.ends_at > now) &&
+        status === "active" &&
+        ["emergency", "warning", "watch"].includes(severity)
+      );
     })
     .sort((left, right) => {
       const priority = (event: EventRecord) =>
@@ -59,22 +65,23 @@ export function buildOperatingSummary({
   const capacity = freshLatestPoint(latest.get("capacity"), now);
   const frequency = freshLatestPoint(latest.get("frequency"), now);
   const eea = freshLatestPoint(latest.get("health-eea"), now);
-  const activeEvent = activeOperationalEvent(events);
+  const activeEvent = activeOperationalEvent(events, now);
   const activeSeverity = activeEvent?.severity?.trim().toLowerCase() ?? "";
-  const eeaLevel = eea ? Math.max(0, Math.round(eea.value)) : null;
+  const eeaLevel = eea && [0, 1, 2, 3].includes(eea.value) ? eea.value : null;
 
   let operatingState: OperatingState;
   let operatingLabel: string;
   let operatingDetail: string;
-  if (activeSeverity === "emergency" || (eeaLevel !== null && eeaLevel >= 3)) {
+  if (activeSeverity === "emergency" || (eeaLevel !== null && eeaLevel >= 1)) {
     operatingState = "emergency";
-    operatingLabel = "ERCOT emergency conditions active";
-    operatingDetail = activeEvent?.title ?? "ERCOT is reporting Emergency Energy Alert level 3.";
-  } else if (activeEvent || (eeaLevel !== null && eeaLevel >= 1)) {
+    operatingLabel = eeaLevel
+      ? `ERCOT Energy Emergency Alert level ${eeaLevel}`
+      : "ERCOT emergency conditions active";
+    operatingDetail = activeSeverity === "emergency" ? activeEvent!.title : operatingLabel;
+  } else if (activeEvent) {
     operatingState = "watch";
     operatingLabel = "ERCOT grid watch active";
-    operatingDetail =
-      activeEvent?.title ?? `ERCOT is reporting Emergency Energy Alert level ${String(eeaLevel)}.`;
+    operatingDetail = activeEvent.title;
   } else if (eeaLevel === 0) {
     operatingState = "clear";
     operatingLabel = "No active ERCOT emergency";
@@ -92,6 +99,9 @@ export function buildOperatingSummary({
   const materialProblems = sources.filter(
     (source) => materialSourceIds.has(source.source_id) && isProblem(source),
   );
+  const missingSource = [...materialSourceIds].some(
+    (id) => !sources.some((source) => source.source_id === id),
+  );
   const optionalProblemCount = sources.filter(
     (source) => !materialSourceIds.has(source.source_id) && isProblem(source),
   ).length;
@@ -103,12 +113,23 @@ export function buildOperatingSummary({
     coreDataState = "unavailable";
     coreDataLabel = "Core readings unavailable";
     coreDataDetail = "The latest dashboard update did not complete.";
-  } else if (coreObservedAt === null || materialProblems.length > 0) {
+  } else if (
+    coreObservedAt === null ||
+    materialProblems.length > 0 ||
+    missingSource ||
+    requestFailed ||
+    eeaLevel === null
+  ) {
     coreDataState = "limited";
     coreDataLabel = "Core readings limited";
-    coreDataDetail = materialProblems.length
-      ? `${String(materialProblems.length)} critical source${materialProblems.length === 1 ? " is" : "s are"} degraded.`
-      : "Fresh demand, capacity, and frequency readings are required.";
+    coreDataDetail =
+      requestFailed || missingSource
+        ? "Monitoring is incomplete."
+        : eeaLevel === null
+          ? operatingDetail
+          : materialProblems.length
+            ? `${String(materialProblems.length)} critical source${materialProblems.length === 1 ? " is" : "s are"} degraded.`
+            : "Fresh demand, capacity, and frequency readings are required.";
   } else {
     coreDataState = "current";
     coreDataLabel = "Core readings are current";
@@ -120,6 +141,7 @@ export function buildOperatingSummary({
     coreDataLabel,
     coreDataState,
     coreObservedAt,
+    eeaLevel,
     operatingDetail,
     operatingLabel,
     operatingState,

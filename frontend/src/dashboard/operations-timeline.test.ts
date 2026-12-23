@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { EventRecord } from "./types";
 import {
   buildOperationsTimeline,
+  chartMarkers,
   classifyOperationsCategory,
   classifyOperationsSeverity,
   filterOperationsTimeline,
@@ -70,4 +71,21 @@ describe("operations timeline policy", () => {
     ]);
     expect(filterOperationsTimeline(timeline, "all")).toHaveLength(3);
   });
+});
+
+it("keeps recaps off charts by default without dropping timeline messages", () => {
+  const events = [
+    event("EEA Level 2 exercise", { severity: "info" }),
+    event("Watch", { severity: "watch" }),
+    event("Warning", { severity: "warning" }),
+    event("Emergency", { severity: "emergency" }),
+  ];
+  expect(chartMarkers(events, "alerts").map((m) => m.kind)).toEqual([
+    "warning",
+    "warning",
+    "emergency",
+  ]);
+  expect(chartMarkers(events, "all")).toHaveLength(4);
+  expect(chartMarkers(events, "none")).toEqual([]);
+  expect(buildOperationsTimeline(events)).toHaveLength(4);
 });

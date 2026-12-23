@@ -44,9 +44,15 @@ test("PERF-01 production homepage cold-load and cursor evidence", async ({ brows
   const requests: string[][] = [];
   await installMobileApi(page, "normal", requests, { nativeCadence: true });
   await page.goto(`${baseURL}/?range=86400&live=1`);
-  await expect(
-    page.locator(`[data-chart-id="${baseline ? "supply-demand" : "storage"}"] canvas`),
-  ).toHaveAttribute("data-chart-ready", "true");
+  // The storage panel mounts on intersection below the initial viewport.
+  if (!baseline) {
+    const storage = page.locator('[data-chart-id="storage"]');
+    await storage.scrollIntoViewIfNeeded();
+    await expect(storage.locator("canvas")).toHaveAttribute("data-chart-ready", "true");
+  }
+  const supply = page.locator('[data-chart-id="supply-demand"]');
+  await supply.scrollIntoViewIfNeeded();
+  await expect(supply.locator("canvas")).toHaveAttribute("data-chart-ready", "true");
   const before = requests.length;
   const samples = await page
     .locator('[data-chart-id="supply-demand"] .chart-canvas-wrap')

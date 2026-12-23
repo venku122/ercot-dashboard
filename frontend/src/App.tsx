@@ -1,3 +1,4 @@
+import { chartMarkers } from "./dashboard/operations-timeline";
 import {
   lazy,
   Suspense,
@@ -73,6 +74,7 @@ import {
 import { mediaQueryMatches, MOBILE_MEDIA_QUERY, useMediaQuery } from "./dashboard/use-media-query";
 import { formatAge, formatValue } from "./dashboard/units";
 import {
+  createRelativeRange,
   commitFixedTimeRange,
   pauseTimeRange,
   resetTimeRange,
@@ -247,6 +249,23 @@ function DashboardControls({ onExplicitLegend, setState, state }: ControlProps) 
           type="checkbox"
         />
         <span>Operations events</span>
+      </label>
+      <label>
+        <span>Chart markers</span>
+        <select
+          aria-label="Chart markers"
+          disabled={!state.events}
+          value={state.eventMarkers}
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            if (value === "alerts" || value === "all" || value === "none")
+              setState((current) => ({ ...current, eventMarkers: value }));
+          }}
+        >
+          <option value="alerts">Watches, warnings &amp; emergencies</option>
+          <option value="all">All messages</option>
+          <option value="none">Off</option>
+        </select>
       </label>
     </>
   );
@@ -446,6 +465,16 @@ function GridHealthSummary({
   );
 }
 
+const navIcons: Partial<Record<DashboardViewId, string>> = {
+  overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  outlook: "M3 5h18v16H3z M7 3v5m10-5v5M3 10h18m-13 5h4",
+  generation: "M14 2L4 14h7l-1 8 10-12h-7z",
+  reliability: "M12 2l9 4v6c0 5-6 9-9 10-3-1-9-5-9-10V6z M8 12l3 3 5-6",
+  market: "M3 17l7-7 4 4 7-9m-6 0h6v6",
+  weather: "M6 18a4 4 0 1 1 0-8 6 6 0 0 1 12 0 4 4 0 0 1 0 8Z",
+  advanced: "M2 12h5l3-9 4 18 3-9h5",
+  diagnostics: "M2 4h20v14H2z M8 22h8m-4-4v4M5 11h4l2-4 3 8 2-4h3",
+};
 function DashboardViewNavigation({
   activeView,
   mobile,
@@ -477,6 +506,11 @@ function DashboardViewNavigation({
           onClick={() => onNavigate(view.id)}
           type="button"
         >
+          {mobile ? (
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d={navIcons[view.id]} />
+            </svg>
+          ) : null}
           {view.label}
         </button>
       ))}
@@ -492,6 +526,11 @@ function DashboardViewNavigation({
         ref={moreTriggerRef}
         type="button"
       >
+        {mobile ? (
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M4 12h1m6 0h1m6 0h1" strokeWidth="3" />
+          </svg>
+        ) : null}
         More
       </button>
     </nav>
@@ -531,7 +570,11 @@ function DiagnosticList({
           </p>
           {source.source_timestamp_ts ? (
             <time dateTime={new Date(source.source_timestamp_ts * 1000).toISOString()}>
-              Source observation {new Date(source.source_timestamp_ts * 1000).toLocaleString()}
+              Source observation{" "}
+              {new Date(source.source_timestamp_ts * 1000).toLocaleString("en-US", {
+                timeZone: "America/Chicago",
+                timeZoneName: "short",
+              })}
             </time>
           ) : null}
           {source.last_error ? <p className="diagnostic-error">{source.last_error}</p> : null}
@@ -568,6 +611,7 @@ export function App() {
     },
     [],
   );
+  const [light, setLight] = useState(false);
   const [clockMs, setClockMs] = useState(() => Date.now());
   const [loading, setLoading] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
@@ -616,7 +660,6 @@ export function App() {
     isLoading: overviewLoading,
     isValidating: overviewValidating,
     latest,
-    observedAt: overviewAsOf,
     retry: retryOverview,
     sourceHealth,
     statusEvents,
@@ -627,6 +670,7 @@ export function App() {
     overviewQueries,
     time: resolvedTime,
   });
+  const overviewAsOf = Math.floor(clockMs / 1000);
   const effectiveRequestError = overviewError ?? requestError;
 
   useEffect(() => {
@@ -645,7 +689,12 @@ export function App() {
     const interval = window.setInterval(() => {
       setClockMs(Date.now());
     }, 30_000);
-    return () => window.clearInterval(interval);
+    const refreshClock = () => setClockMs(Date.now());
+    document.addEventListener("visibilitychange", refreshClock);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshClock);
+    };
   }, []);
 
   useEffect(() => {
@@ -965,23 +1014,37 @@ export function App() {
       }),
     [effectiveRequestError, latest, overviewAsOf, sourceHealth, statusEvents],
   );
-  const compactOperatingLabel = overviewLoading
-    ? "Checking…"
-    : {
-        clear: "Normal",
-        emergency: "Emergency",
-        unavailable: "Unavailable",
-        watch: "Watch",
-      }[operatingSummary.operatingState];
+  const eeaTimestamp = latest.get("health-eea")?.ts;
+  const compactOperatingLabel =
+    overviewLoading && !eeaTimestamp && operatingSummary.operatingState === "unavailable"
+      ? "Checking…"
+      : {
+          clear: "No active EEA",
+          emergency: operatingSummary.eeaLevel
+            ? `EEA ${operatingSummary.eeaLevel} · Emergency`
+            : "Emergency",
+          unavailable: "Status unknown",
+          watch: "Watch",
+        }[operatingSummary.operatingState];
   const compactCoreDataLabel = overviewLoading
     ? "Checking…"
     : {
-        current: "Current",
-        limited: "Limited",
-        unavailable: "Unavailable",
+        current: "Data current",
+        limited: operatingSummary.coreObservedAt
+          ? "Data limited"
+          : ["demand", "capacity", "frequency"].every((id) => latest.get(id))
+            ? "Data stale"
+            : "Data limited",
+        unavailable: "Data unavailable",
       }[operatingSummary.coreDataState];
-  const updatedAge = operatingSummary.coreObservedAt
-    ? formatAge(Math.max(0, nowSeconds() - operatingSummary.coreObservedAt)).replace(" old", " ago")
+  const coreTimestamps = ["demand", "capacity", "frequency"].map((id) => latest.get(id)?.ts);
+  const lastCoreTime = coreTimestamps.every(
+    (ts): ts is number => ts !== undefined && Number.isFinite(ts) && ts <= overviewAsOf + 60,
+  )
+    ? Math.min(...coreTimestamps)
+    : null;
+  const updatedAge = lastCoreTime
+    ? formatAge(Math.max(0, overviewAsOf - lastCoreTime)).replace(" old", " ago")
     : null;
   const freshnessLabel =
     resolvedTime.mode === "fixed"
@@ -992,7 +1055,7 @@ export function App() {
           : "Paused"
         : updatedAge
           ? `Updated ${updatedAge}`
-          : "Live";
+          : "Awaiting data";
   const sourceDetail = diagnostics.worstSource
     ? diagnostics.worstSource.display_name.replace(/^ERCOT /, "") +
       " " +
@@ -1020,6 +1083,10 @@ export function App() {
       : sourceLifecycleState === "waiting"
         ? "No source-health sample has been reported yet."
         : dataLifecycleCopy[sourceLifecycleState].detail;
+  const markers = useMemo(
+    () => chartMarkers(events, state.events ? state.eventMarkers : "none"),
+    [events, state.events, state.eventMarkers],
+  );
   const eventsLoading = Boolean(state.events && overviewLoading && !events.length);
   const eventsUnavailable = Boolean(
     state.events && !overviewLoading && effectiveRequestError && !events.length,
@@ -1048,6 +1115,29 @@ export function App() {
     }
   };
 
+  const quickRanges = (
+    <div className="overview-ranges" role="group" aria-label="Quick time ranges">
+      {ERCOT_DURATION_PRESETS.filter((p) => [6, 12, 24].includes(p.durationMs / 3600000)).map(
+        (p) => (
+          <button
+            key={p.id}
+            type="button"
+            aria-pressed={
+              resolvedTime.mode === "live" && resolvedTime.rangeSeconds === p.durationMs / 1000
+            }
+            onClick={() =>
+              setState((current) => ({
+                ...current,
+                time: createRelativeRange(p.durationMs, p.id, current.time.timezone),
+              }))
+            }
+          >
+            {p.durationMs / 3600000}h
+          </button>
+        ),
+      )}
+    </div>
+  );
   const renderChart = (
     chart: (typeof chartDefinitions)[number],
     presentation: "featured" | "standard" | "overview" = "standard",
@@ -1058,8 +1148,9 @@ export function App() {
     >
       <ChartCard
         chart={chart}
+        light={light && selectedView === "overview"}
         compare={state.compare}
-        events={state.events ? events : []}
+        markers={markers}
         hiddenSeries={state.hiddenSeries}
         inspect={state.expandedChart === chart.id}
         legendMode={state.legendMode}
@@ -1094,13 +1185,15 @@ export function App() {
   );
 
   return (
-    <div className="dashboard-shell">
+    <div
+      className="dashboard-shell"
+      data-overview-theme={selectedView === "overview" && light ? "light" : "dark"}
+    >
       <header className="dashboard-header">
         <div className="dashboard-brand">
           <span aria-hidden="true" className="dashboard-brand-mark">
             <svg fill="none" viewBox="0 0 32 32">
-              <path d="M5 22 11 9l5 8 4-6 7 11" />
-              <path d="M5 25h22M8 19h16" />
+              <path d="M2 19h6l5-12 5 18 4-10 2 4h6" />
             </svg>
           </span>
           <div>
@@ -1108,6 +1201,26 @@ export function App() {
               ERCOT Grid Dashboard
             </h1>
           </div>
+          {selectedView === "overview" ? (
+            <button
+              type="button"
+              className="overview-theme"
+              aria-label="Light overview"
+              title={light ? "Use dark overview" : "Use light overview"}
+              aria-pressed={light}
+              onClick={() => setLight(!light)}
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path
+                  d={
+                    light
+                      ? "M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"
+                      : "M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 0-10 0 5 5 0 1 0 10 0"
+                  }
+                />
+              </svg>
+            </button>
+          ) : null}
         </div>
         {resolvedTime.mode === "fixed" ||
         selectedView === "outlook" ||
@@ -1124,6 +1237,7 @@ export function App() {
             aria-label="Global dashboard controls"
             className="control-bar compact-control-bar"
           >
+            {selectedView === "overview" ? quickRanges : null}
             <TimeRangePicker
               calendarPresets={ERCOT_CALENDAR_PRESETS}
               config={ERCOT_TIME_RANGE_CONFIG}
@@ -1179,32 +1293,53 @@ export function App() {
               data-operating-state={operatingSummary.operatingState}
             >
               <div className="status-strip-item">
-                <span>Grid status</span>
+                <svg aria-hidden="true" viewBox="0 0 24 24">
+                  <path
+                    d={
+                      operatingSummary.operatingState === "clear" && !overviewLoading
+                        ? "M12 2l9 4v6c0 5-6 9-9 10-3-1-9-5-9-10V6z M8 12l3 3 5-6"
+                        : "M12 3L1 21h22z M12 10v4m0 3v.1"
+                    }
+                  />
+                </svg>
                 <strong aria-label={operatingSummary.operatingLabel}>
                   {compactOperatingLabel}
                 </strong>
-              </div>
-              <div className="status-strip-item" aria-live="polite">
-                <span>Data</span>
-                <strong aria-label={operatingSummary.coreDataLabel}>{compactCoreDataLabel}</strong>
-                {!overviewLoading && operatingSummary.optionalProblemCount ? (
-                  <small>
-                    {String(operatingSummary.optionalProblemCount)} optional source
-                    {operatingSummary.optionalProblemCount === 1 ? " is" : "s are"} degraded
-                  </small>
+                {eeaTimestamp ? (
+                  <time>
+                    EEA ·{" "}
+                    {new Date(eeaTimestamp * 1000).toLocaleString("en-US", {
+                      timeZone: "America/Chicago",
+                      month: "short",
+                      day: "numeric",
+                      hour: "numeric",
+                      minute: "2-digit",
+                      timeZoneName: "short",
+                    })}
+                  </time>
                 ) : null}
               </div>
-              {!overviewLoading &&
-              (operatingSummary.coreDataState !== "current" ||
-                operatingSummary.optionalProblemCount > 0) ? (
-                <Button
-                  aria-label="View diagnostics"
-                  onClick={() => setMobileDialog("sources")}
-                  ref={sourcesTriggerRef}
-                >
-                  Diagnostics
-                </Button>
-              ) : null}
+              <button
+                type="button"
+                className="status-strip-item overview-diagnostics"
+                aria-label="View diagnostics"
+                aria-haspopup="dialog"
+                onClick={() => setMobileDialog("sources")}
+                ref={sourcesTriggerRef}
+              >
+                <strong aria-live="polite" aria-label={operatingSummary.coreDataLabel}>
+                  {compactCoreDataLabel}
+                </strong>
+                {!overviewLoading && operatingSummary.optionalProblemCount ? (
+                  <small data-degraded="">
+                    {operatingSummary.optionalProblemCount} optional source
+                    {operatingSummary.optionalProblemCount === 1 ? " is" : "s are"} degraded
+                  </small>
+                ) : (
+                  <small>{sourceHealth.length} feeds</small>
+                )}
+                <span aria-hidden="true">›</span>
+              </button>
             </section>
 
             <OverviewCharts
@@ -1516,12 +1651,13 @@ export function App() {
         title="Time & comparison"
       >
         <div className="sheet-controls">
+          {selectedView === "overview" && isMobile ? quickRanges : null}
           <DashboardControls {...controls} />
         </div>
       </MobileDialog>
 
       <MobileDialog
-        description="Open weather, engineering, and data-collection views."
+        description="Choose a dashboard view."
         onClose={() => setMobileDialog(null)}
         open={mobileDialog === "more"}
         returnFocusRef={moreTriggerRef}
@@ -1529,7 +1665,7 @@ export function App() {
       >
         <nav aria-label="More dashboard views" className="more-view-list">
           {dashboardViewDefinitions
-            .filter((view) => moreDashboardViewIds.includes(view.id))
+            .filter((view) => isMobile || moreDashboardViewIds.includes(view.id))
             .map((view) => (
               <button
                 aria-current={selectedView === view.id ? "page" : undefined}

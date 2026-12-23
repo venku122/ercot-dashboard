@@ -1,4 +1,4 @@
-import type { EventRecord } from "./types";
+import type { DashboardState, EventRecord } from "./types";
 
 export type OperationsCategory =
   | "eea"
@@ -108,4 +108,27 @@ export function filterOperationsTimeline(
   return severity === "all"
     ? [...events]
     : events.filter((event) => event.timelineSeverity === severity);
+}
+
+// Use the feed's severity here. Mentioning an emergency in a routine recap
+// should not turn that recap into an emergency annotation on every chart.
+export type ChartMarker = { startsAt: number; kind: "emergency" | "warning" | "information" };
+export function chartMarkers(
+  events: readonly EventRecord[],
+  mode: DashboardState["eventMarkers"],
+): ChartMarker[] {
+  if (mode === "none") return [];
+  const result: ChartMarker[] = [];
+  for (const event of events) {
+    const severity = event.severity?.trim().toLowerCase();
+    const kind =
+      severity === "emergency" || severity === "critical"
+        ? "emergency"
+        : severity === "warning" || severity === "watch"
+          ? "warning"
+          : "information";
+    if (kind === "information" && mode !== "all") continue;
+    result.push({ startsAt: event.starts_at, kind });
+  }
+  return result;
 }

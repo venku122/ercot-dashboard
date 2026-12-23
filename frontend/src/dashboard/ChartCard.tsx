@@ -1,3 +1,4 @@
+import type { ChartMarker } from "./operations-timeline";
 import "chartjs-adapter-date-fns";
 
 import {
@@ -42,7 +43,6 @@ import { StorageOperationsSummary } from "./StorageOperationsSummary";
 import type {
   ChartDefinition,
   CompareMode,
-  EventRecord,
   LegendMode,
   LoadedSeries,
   SourceHealth,
@@ -65,9 +65,10 @@ ChartJs.register(
 );
 
 type Props = {
+  light?: boolean;
   chart: ChartDefinition;
   compare: CompareMode;
-  events: EventRecord[];
+  markers: ChartMarker[];
   hiddenSeries: Set<string>;
   inspect: boolean;
   legendMode: LegendMode;
@@ -162,9 +163,10 @@ function downloadCsv(chart: ChartDefinition, data: Map<string, LoadedSeries>) {
 }
 
 export function ChartCard({
+  light = false,
   chart,
   compare,
-  events,
+  markers,
   hiddenSeries,
   inspect,
   legendMode,
@@ -308,9 +310,9 @@ export function ChartCard({
     (series) => (seriesData.get(seriesKey(chart.id, series.id))?.points.length ?? 0) > 0,
   );
 
-  const dynamic = useRef({ datasets, events, interactionPolicy, onZoom, seriesData, time });
+  const dynamic = useRef({ datasets, markers, interactionPolicy, onZoom, seriesData, time });
   const suppressZoomCommit = useRef(false);
-  dynamic.current = { datasets, events, interactionPolicy, onZoom, seriesData, time };
+  dynamic.current = { datasets, markers, interactionPolicy, onZoom, seriesData, time };
 
   useEffect(() => {
     if (!hasData || !mounted || !canvasRef.current) return;
@@ -330,7 +332,7 @@ export function ChartCard({
       line.style.left = `${x}px`;
       line.style.top = `${area.top}px`;
       line.style.height = `${area.height}px`;
-      line.style.background = isPinned ? "#fbbf24" : "#cbd5e1";
+      line.style.background = isPinned ? "#d97706" : light ? "#475569" : "#cbd5e1";
     };
     const handlePointerDown = (event: PointerEvent) => {
       if (!dynamic.current.interactionPolicy.cursorPin) return;
@@ -411,23 +413,27 @@ export function ChartCard({
             context.restore();
           }
         }
-        if (dynamic.current.events.length) {
+        if (dynamic.current.markers.length) {
           context.save();
-          context.strokeStyle = "rgba(248, 113, 113, 0.58)";
-          context.setLineDash([3, 3]);
-          for (const event of dynamic.current.events) {
-            const x = instance.scales["x"].getPixelForValue(event.starts_at * 1000);
+          for (const marker of dynamic.current.markers) {
+            const x = instance.scales["x"].getPixelForValue(marker.startsAt * 1000);
             if (x < area.left || x > area.right) continue;
-            if (event.ends_at) {
-              const endX = instance.scales["x"].getPixelForValue(event.ends_at * 1000);
-              context.save();
-              context.fillStyle = "rgba(248, 113, 113, 0.08)";
-              context.fillRect(x, area.top, Math.max(1, endX - x), area.height);
-              context.restore();
-            }
+            const emergency = marker.kind === "emergency";
+            context.strokeStyle = emergency
+              ? "#ef4444"
+              : marker.kind === "warning"
+                ? light
+                  ? "#a65b00"
+                  : "#fbbf24"
+                : "#8798ae";
+            context.setLineDash(emergency ? [3, 3] : []);
+            context.lineWidth = emergency ? 1.5 : 2;
             context.beginPath();
             context.moveTo(x, area.top);
-            context.lineTo(x, area.bottom);
+            context.lineTo(
+              x,
+              emergency ? area.bottom : area.top + (marker.kind === "warning" ? 12 : 6),
+            );
             context.stroke();
           }
           context.restore();
@@ -545,12 +551,12 @@ export function ChartCard({
                 }).format(Number(value));
               },
               autoSkip: true,
-              color: "#aebdd0",
+              color: light ? "#455775" : "#aebdd0",
               maxRotation: 0,
               maxTicksLimit: mobile ? 3 : presentation === "featured" ? 7 : 6,
               sampleSize: 8,
             },
-            grid: { color: "rgba(148, 163, 184, 0.08)" },
+            grid: { color: light ? "#dfe6ed" : "rgba(148, 163, 184, 0.11)" },
           },
           y: {
             ...(chart.id === "frequency" ? { suggestedMin: 59.95, suggestedMax: 60.05 } : {}),
@@ -580,10 +586,10 @@ export function ChartCard({
                 }
               : {}),
             ticks: {
-              color: "#94a3b8",
+              color: light ? "#455775" : "#94a3b8",
               callback: (value) => formatValue(Number(value), chart.unit),
             },
-            grid: { color: "rgba(148, 163, 184, 0.08)" },
+            grid: { color: light ? "#dfe6ed" : "rgba(148, 163, 184, 0.11)" },
           },
         },
       },
@@ -619,7 +625,7 @@ export function ChartCard({
       chartRef.current = null;
       delete canvas.dataset["chartReady"];
     };
-  }, [chart, hasData, mounted]);
+  }, [chart, hasData, mounted, light]);
 
   useEffect(() => {
     const instance = chartRef.current;
@@ -681,7 +687,7 @@ export function ChartCard({
       : "false";
     window.__ercotChartLifecycle ??= { constructed: 0, destroyed: 0, updated: 0 };
     window.__ercotChartLifecycle.updated += 1;
-  }, [datasets, events, seriesData, time.end, time.start, chart.zeroCentered]);
+  }, [datasets, markers, seriesData, time.end, time.start, chart.zeroCentered]);
 
   const allPoints = visibleSeries.flatMap(
     (series) => seriesData.get(seriesKey(chart.id, series.id))?.points ?? [],
@@ -767,7 +773,17 @@ export function ChartCard({
           <span
             className={`legend-swatch ${series.lineStyle === "dashed" ? "legend-swatch-dashed" : ""}`}
           />
-          {series.label}
+          {mobile &&
+          presentation === "overview" &&
+          !inspect &&
+          !expanded &&
+          chart.id === "supply-demand"
+            ? series.id === "demand"
+              ? "Demand"
+              : series.id === "forecast-demand"
+                ? "Forecast"
+                : "Capacity"
+            : series.label}
         </span>
         {!expanded ? legendValue : null}
       </button>
