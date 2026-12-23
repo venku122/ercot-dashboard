@@ -138,8 +138,7 @@ export function forecastQueryWindow(
       postedDatetimeTo: chicagoRawDatetime(end),
       deliveryDateFrom: startDay,
       deliveryDateTo: shiftDate(endDay, 7),
-      hourEndingFrom: "01:00",
-      hourEndingTo: "24:00",
+      // All hours are needed. The API rejects HH:MM bounds on this decimal filter.
     };
   }
   return {
@@ -148,13 +147,6 @@ export function forecastQueryWindow(
     sort: "operatingDay",
     dir: "ASC",
   };
-}
-
-function hourEndingOrdinal(value: unknown): number {
-  if (typeof value !== "string" || !/^(?:0?[1-9]|1\d|2[0-4]):00$/.test(value)) {
-    throw new Error("ercot_forecast_row_outside_window");
-  }
-  return Number(value.slice(0, value.indexOf(":")));
 }
 
 function requireRowsInsideWindow(
@@ -180,15 +172,6 @@ function requireRowsInsideWindow(
       !inside(row.deliveryDate, String(query.deliveryDateFrom), String(query.deliveryDateTo))
     ) {
       throw new Error("ercot_forecast_row_outside_window");
-    }
-    if (productId === "NP3-763-CD") {
-      const hour = hourEndingOrdinal(row.hourEnding);
-      if (
-        hour < hourEndingOrdinal(query.hourEndingFrom) ||
-        hour > hourEndingOrdinal(query.hourEndingTo)
-      ) {
-        throw new Error("ercot_forecast_row_outside_window");
-      }
     }
   }
 }
@@ -353,7 +336,8 @@ export class ForecastPublicationCollector {
       success: attempt.success,
       row_count: attempt.rowCount,
       publication_mode: "polling",
-      publication_interval_seconds: this.#intervalSeconds,
+      publication_interval_seconds:
+        config.productId === "NP6-345-CD" ? 86400 : this.#intervalSeconds,
       ...(attempt.availability === undefined ? {} : { availability_status: attempt.availability }),
       ...(attempt.checkpointEnd === undefined
         ? {}
@@ -632,7 +616,6 @@ export function forecastRuntimeConfig(environment: RuntimeEnvironment):
     username: environment.get("ERCOT_API_USERNAME"),
     password: environment.get("ERCOT_API_PASSWORD"),
     publicSubscriptionKey: environment.get("ERCOT_PUBLIC_API_SUBSCRIPTION_KEY"),
-    esrSubscriptionKey: environment.get("ERCOT_ESR_API_SUBSCRIPTION_KEY"),
     endpoint: environment.get("ERCOT_FORECAST_ENDPOINT"),
     metricsApiKey: environment.get("METRICS_API_KEY"),
   };
@@ -645,7 +628,6 @@ export function forecastRuntimeConfig(environment: RuntimeEnvironment):
       username: values.username!,
       password: values.password!,
       publicSubscriptionKey: values.publicSubscriptionKey!,
-      esrSubscriptionKey: values.esrSubscriptionKey!,
     },
     endpoint: values.endpoint!,
     metricsApiKey: values.metricsApiKey!,
@@ -669,6 +651,7 @@ export async function startForecastPublications(): Promise<never> {
   const collector = new ForecastPublicationCollector(
     client,
     new HttpForecastReceiver(runtime.endpoint, runtime.metricsApiKey),
+    { maximumLookbackSeconds: 27 * 3600 },
   );
   for await (const _dutyCycle of fixedInterval(3_600_000)) {
     const result = await collector.collectOnce();

@@ -1,3 +1,4 @@
+import { NextDayOutlook } from "./NextDayOutlook";
 import { useEffect, useState } from "react";
 
 import { DataLifecycleMessage } from "../components/DataLifecycleMessage";
@@ -144,7 +145,13 @@ function DayCard({
   );
 }
 
-export function OutlookContent({ outlook }: { outlook: GridOutlook }) {
+export function OutlookContent({
+  outlook,
+  projection,
+}: {
+  outlook: GridOutlook;
+  projection?: import("react").ReactNode;
+}) {
   const [selectedDate, setSelectedDate] = useState(outlook.cards[0]?.deliveryDate ?? null);
   useEffect(() => {
     if (!outlook.cards.some((card) => card.deliveryDate === selectedDate)) {
@@ -188,6 +195,7 @@ export function OutlookContent({ outlook }: { outlook: GridOutlook }) {
           </ul>
         </aside>
       ) : null}
+      {projection}
       <section aria-label="Grid Outlook summary" className="outlook-summary-grid">
         <article>
           <span>Seven-day projected peak</span>
@@ -337,5 +345,10 @@ export function OutlookView({ enabled, now = Math.floor(Date.now() / 1_000) }: O
   if (!outlook.data) {
     return <DataLifecycleMessage state="loading" />;
   }
-  return <OutlookContent outlook={buildGridOutlook(outlook.data, now)} />;
+  return (
+    <OutlookContent
+      projection={<NextDayOutlook data={outlook.data} now={now} />}
+      outlook={buildGridOutlook(outlook.data, now)}
+    />
+  );
 }

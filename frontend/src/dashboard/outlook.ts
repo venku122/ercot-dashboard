@@ -45,7 +45,13 @@ export type OutlookWeatherObservation = {
   temperature_c: number | null;
 };
 
+export type FuelForecast = {
+  issued_at: number;
+  source_health: OutlookSourceHealth | null;
+  rows: { target_ts: number; forecast_mw: number }[];
+};
 export type OutlookResponse = {
+  renewables?: Partial<Record<"wind" | "solar", FuelForecast>>;
   adequacy: {
     headroom_definition: "AvailCapGen minus forecasted Demand for each hour";
     headroom_field: "availCapRes";
@@ -168,6 +174,10 @@ type RawRecord = Record<string, unknown> & {
   state?: unknown;
   station_code?: unknown;
   status?: unknown;
+  renewables?: unknown;
+  wind?: unknown;
+  solar?: unknown;
+  forecast_mw?: unknown;
   target_ts?: unknown;
   temperature_c?: unknown;
   vintage_key?: unknown;
@@ -371,7 +381,35 @@ export function parseOutlookResponse(value: unknown): OutlookResponse {
   if (forecastPublication === null && revisionReference !== null) {
     throw new Error("invalid_outlook_revision_presence");
   }
+  const renewables: NonNullable<OutlookResponse["renewables"]> = {};
+  if (root.renewables !== undefined) {
+    const fuels = record(root.renewables, "renewables");
+    for (const fuel of ["wind", "solar"] as const) {
+      if (fuels[fuel] === undefined) continue;
+      const data = record(fuels[fuel], fuel);
+      if (!Array.isArray(data.rows) || data.rows.length > 49)
+        throw new Error("invalid_outlook_renewable_rows");
+      renewables[fuel] = {
+        issued_at: integer(data.issued_at, "issued_at")!,
+        source_health: sourceHealth(
+          data.source_health,
+          fuel === "wind" ? "ercot_mis_np4_732" : "ercot_mis_np4_737",
+        ),
+        rows: sortedTargets(
+          data.rows.map((item: unknown) => {
+            const row = record(item, fuel);
+            return {
+              target_ts: integer(row.target_ts, "target_ts")!,
+              forecast_mw: finite(row.forecast_mw, "forecast_mw")!,
+            };
+          }),
+          fuel,
+        ),
+      };
+    }
+  }
   return {
+    ...(root.renewables === undefined ? {} : { renewables }),
     schema: 1,
     forecast: {
       publication: forecastPublication,

@@ -1,14 +1,22 @@
 {
   "schemaVersion": 1,
   "source": {
-    "capturedAt": "2026-09-03T05:35:14.412Z",
+    "capturedAt": "2026-12-23T22:11:11.031Z",
     "customTimeFramesUrl": "https://docs.datadoghq.com/dashboards/guide/custom_time_frames/",
     "druidsUrl": "https://druids.datadoghq.com/components/time/DateRangePicker",
-    "pageContentHash": "be85ea096d29c25ef4b0a1d22b93d71bbb3327242fb21118077465984fdd5700"
+    "pageContentHash": "b6540d160eca2deefea4aedc2a311448901c0f53446dd9ecfc45599e70800027"
   },
   "viewports": {
-    "desktop": { "width": 1280, "height": 960, "deviceScaleFactor": 1 },
-    "mobile": { "width": 390, "height": 844, "deviceScaleFactor": 1 }
+    "desktop": {
+      "width": 1280,
+      "height": 960,
+      "deviceScaleFactor": 1
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "deviceScaleFactor": 1
+    }
   },
   "geometry": {
     "controlMinWidth": 250,
@@ -22,13 +30,6 @@
     "borderWidth": 1,
     "radius": 4,
     "toleranceCssPx": 2
-  },
-  "ercotOverrides": {
-    "reason": "User-requested toolbar sizing and inline timezone; DRUIDS measurements above remain unchanged.",
-    "desktopControlHeight": 42,
-    "desktopIconButtonSize": 42,
-    "playbackIconSize": 20,
-    "timezonePlacement": "inline"
   },
   "typography": {
     "inputFontSize": 13,

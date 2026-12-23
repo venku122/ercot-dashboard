@@ -319,6 +319,13 @@ export async function installMobileApi(
   options: { nativeCadence?: boolean } = {},
 ) {
   await page.clock.setFixedTime(FIXED_NOW);
+  await mockHeadroom(
+    page,
+    scenario === "empty",
+    (i) =>
+      metricValue("ercot.supply_demand.available_capacity_mw", [], i, scenario) -
+      metricValue("ercot.supply_demand.demand_mw", [], i, scenario),
+  );
   await page.route("**/api/series/batch", async (route) => {
     if (scenario === "error") {
       await route.fulfill({ status: 503, body: "fixture upstream unavailable" });
@@ -431,4 +438,27 @@ export async function clickBelowOverviewCharts(page: Page, target: Locator) {
   await expect(storage).toHaveAttribute("data-lifecycle-state", /^(ready|unavailable)$/);
   await target.scrollIntoViewIfNeeded();
   await target.click();
+}
+
+export async function mockHeadroom(page: Page, empty: boolean, value: (index: number) => number) {
+  await page.route("**/api/v1/headroom?**", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const since = Number(params.get("since")),
+      until = Number(params.get("until"));
+    const step = Math.max(300, 300 * Math.ceil((until - since) / 300 / 1199));
+    const points = empty
+      ? []
+      : Array.from({ length: Math.floor((until - since) / step) + 1 }, (_, i) => [
+          since + i * step,
+          value(i),
+        ]);
+    return route.fulfill({
+      json: {
+        basis: "native_timestamp_pairs",
+        points,
+        breaks: [],
+        meta: { since, until, bucket_seconds: 300 },
+      },
+    });
+  });
 }

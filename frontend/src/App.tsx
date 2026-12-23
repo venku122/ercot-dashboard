@@ -1,3 +1,4 @@
+import { OutlookPreview } from "./dashboard/NextDayOutlook";
 import { startRangeMeasurement } from "./dashboard/performance";
 import { chartMarkers } from "./dashboard/operations-timeline";
 import {
@@ -18,7 +19,7 @@ import {
 import { MobileDialog } from "./components/MobileDialog";
 import { DataLifecycleMessage } from "./components/DataLifecycleMessage";
 import { Button } from "./components/ui/button";
-import { loadSeries } from "./dashboard/api";
+import { loadPairedHeadroom, loadSeries } from "./dashboard/api";
 import { shouldCommitRequest } from "./dashboard/request-generation";
 import { rationalizeAlerts, type PublicAlert } from "./dashboard/alert-policy";
 import { chartDefinitions, chartGroups, seriesKey } from "./dashboard/chart-config";
@@ -60,6 +61,7 @@ import { buildOperatingSummary } from "./dashboard/operating-summary";
 import {
   ERCOT_CALENDAR_PRESETS,
   ERCOT_DURATION_PRESETS,
+  EXTRA_DURATION_PRESETS,
   ERCOT_TIME_RANGE_CONFIG,
   toErcotTimeState,
 } from "./dashboard/time-range-adapter";
@@ -811,15 +813,42 @@ export function App() {
     historyControllers.current.add(controller);
     setLoading(true);
     setRequestError(null);
-    void loadSeries(
-      requestedCharts,
-      resolvedTime,
-      state.compare,
-      state.customCompareSeconds,
-      controller.signal,
-      priorSeriesData,
-    )
-      .then((nextSeries) => {
+    const realtime =
+      selectedView !== "overview" &&
+      requestedCharts.some((chart) => chart.id === "capacity-headroom");
+    const paired =
+      realtime ||
+      (selectedView === "overview" && requestedCharts.some((chart) => chart.id === "supply-demand"))
+        ? loadPairedHeadroom(
+            resolvedTime,
+            state.compare,
+            state.customCompareSeconds,
+            controller.signal,
+            realtime,
+          ).catch(() => ({
+            points: [],
+            compare: [],
+            meta: { bucket_seconds: null },
+            error: "Matched observations unavailable",
+          }))
+        : null;
+    void Promise.all([
+      paired,
+      loadSeries(
+        requestedCharts,
+        resolvedTime,
+        state.compare,
+        state.customCompareSeconds,
+        controller.signal,
+        priorSeriesData,
+      ),
+    ])
+      .then(([headroom, nextSeries]) => {
+        if (headroom)
+          nextSeries.set(
+            realtime ? "capacity-headroom:headroom" : "overview-headroom:headroom",
+            headroom,
+          );
         if (
           !shouldCommitRequest(requestGeneration, requestGenerationRef.current, controller.signal)
         )
@@ -1156,8 +1185,9 @@ export function App() {
 
   const quickRanges = (
     <div className="overview-ranges" role="group" aria-label="Quick time ranges">
-      {ERCOT_DURATION_PRESETS.filter((p) => [6, 12, 24].includes(p.durationMs / 3600000)).map(
-        (p) => (
+      {[...EXTRA_DURATION_PRESETS, ...ERCOT_DURATION_PRESETS]
+        .filter((p) => [6, 12, 24].includes(p.durationMs / 3600000))
+        .map((p) => (
           <button
             key={p.id}
             type="button"
@@ -1174,8 +1204,7 @@ export function App() {
           >
             {p.durationMs / 3600000}h
           </button>
-        ),
-      )}
+        ))}
     </div>
   );
   const renderChart = (
@@ -1287,8 +1316,10 @@ export function App() {
               config={ERCOT_TIME_RANGE_CONFIG}
               nowMs={clockMs}
               onCommit={(time) => setState((current) => ({ ...current, time }))}
+              portalClassName={light && selectedView === "overview" ? "picker-light" : ""}
               presentation={isMobile ? "mobile" : "desktop"}
               presets={ERCOT_DURATION_PRESETS}
+              extraPresets={EXTRA_DURATION_PRESETS}
               timezoneOptions={["America/Chicago", "UTC", "America/New_York"]}
               value={state.time}
             />
@@ -1297,7 +1328,22 @@ export function App() {
               onClick={() => setMobileDialog("controls")}
               ref={controlsTriggerRef}
             >
-              Time &amp; compare
+              <span className={isMobile ? "sr-only" : undefined}>Time &amp; compare</span>
+              {isMobile ? (
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 20 20"
+                  aria-hidden="true"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                >
+                  <path d="M2 6h5m4 0h7M2 14h9m4 0h3" />
+                  <circle cx="9" cy="6" r="2" />
+                  <circle cx="13" cy="14" r="2" />
+                </svg>
+              ) : null}
             </Button>
           </section>
         )}
@@ -1391,6 +1437,7 @@ export function App() {
               seriesData={overviewSeriesData}
               time={seriesTime}
             />
+            <OutlookPreview now={Math.floor(clockMs / 1000)} />
             <section className="homepage-events" aria-label="Operations context">
               <Button ref={eventsTriggerRef} onClick={() => setMobileDialog("events")}>
                 Operations messages · {events.length} in window

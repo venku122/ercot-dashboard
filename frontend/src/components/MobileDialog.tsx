@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useId, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
 type Props = {
@@ -33,14 +33,12 @@ export function MobileDialog({
   const descriptionId = useId();
   const surfaceRef = useRef<HTMLElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const previousOverflow = document.body.style.overflow;
     const returnTarget = returnFocusRef?.current ?? document.activeElement;
     document.body.style.overflow = "hidden";
-    window.requestAnimationFrame(() => {
-      surfaceRef.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
-    });
+    surfaceRef.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     return () => {
       document.body.style.overflow = previousOverflow;
       if (returnTarget instanceof HTMLElement) returnTarget.focus();

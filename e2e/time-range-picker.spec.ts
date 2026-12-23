@@ -29,8 +29,13 @@ test.beforeEach(async ({ page }) => {
 test("click to replace accepts shorthand and keeps empty drafts silent", async ({ page }) => {
   const initialUrl = page.url();
   await editor(page).click();
-  await expect(editor(page)).toHaveValue("");
+  expect(
+    await editor(page).evaluate((el: HTMLInputElement) =>
+      el.value.slice(el.selectionStart!, el.selectionEnd!),
+    ),
+  ).toBe(await editor(page).inputValue());
   await expect(editor(page)).toHaveCSS("outline-style", "none");
+  await editor(page).fill("");
   await editor(page).press("Enter");
   expect(page.url()).toBe(initialUrl);
   await expect(editor(page)).toHaveValue("Past 1 Day");
@@ -39,7 +44,11 @@ test("click to replace accepts shorthand and keeps empty drafts silent", async (
     ["2mo", "Past 2 Months", "5184000000"],
   ]) {
     await editor(page).click();
-    await expect(editor(page)).toHaveValue("");
+    expect(
+      await editor(page).evaluate((el: HTMLInputElement) =>
+        el.value.slice(el.selectionStart!, el.selectionEnd!),
+      ),
+    ).toBe(await editor(page).inputValue());
     await editor(page).pressSequentially(expression!);
     await editor(page).press("Enter");
     await expect(editor(page)).toHaveValue(label!);
@@ -52,7 +61,7 @@ test("click to replace accepts shorthand and keeps empty drafts silent", async (
 
 test("preset, playback, navigation, URL and reload preserve semantic time", async ({ page }) => {
   let picker = await openPicker(page);
-  await picker.getByRole("option", { name: /Past 1 hour/ }).click();
+  await picker.getByRole("option", { name: /Past 1 Hour/ }).click();
   await expect(editor(page)).toHaveValue("Past 1 Hour");
   await expect.poll(() => new URL(page.url()).searchParams.get("time_value")).toBe("3600000");
 
@@ -146,7 +155,7 @@ test("keyboard-only combobox traverses and commits a preset @keyboard", async ({
   expect(activeId).not.toBeNull();
   await expect(page.locator(`#${activeId}`)).toHaveAttribute("aria-selected", "true");
   await editor(page).press("Enter");
-  await expect(editor(page)).toHaveValue("Past 3 Days");
+  await expect(editor(page)).toHaveValue("Past 2 Days");
   await expect(page.getByRole("dialog", { name: "Time range" })).toBeHidden();
 });
 
@@ -200,11 +209,11 @@ test("twenty rapid commits settle on the final URL without runaway requests", as
   for (let index = 0; index < 20; index += 1) {
     const picker = await openPicker(page);
     await picker
-      .getByRole("option", { name: index % 2 === 0 ? /Past 1 hour/ : /Past 6 hours/ })
+      .getByRole("option", { name: index % 2 === 0 ? /Past 1 Hour/ : /Past 4 Hours/ })
       .click();
   }
-  await expect(editor(page)).toHaveValue("Past 6 Hours");
-  await expect.poll(() => new URL(page.url()).searchParams.get("time_value")).toBe("21600000");
+  await expect(editor(page)).toHaveValue("Past 4 Hours");
+  await expect.poll(() => new URL(page.url()).searchParams.get("time_value")).toBe("14400000");
   expect(requests.length).toBeLessThanOrEqual(30);
 });
 
@@ -246,16 +255,67 @@ test("a delayed obsolete chart response cannot replace the latest committed wind
   });
 
   let picker = await openPicker(page);
-  await picker.getByRole("option", { name: /Past 1 hour/ }).click();
+  await picker.getByRole("option", { name: /Past 1 Hour/ }).click();
   await expect.poll(() => controlledRequests).toBeGreaterThanOrEqual(1);
   const beforeSecondCommit = controlledRequests;
   picker = await openPicker(page);
-  await picker.getByRole("option", { name: /Past 12 hours/ }).click();
+  await picker.getByRole("option", { name: /Past 4 Hours/ }).click();
   await expect.poll(() => controlledRequests).toBeGreaterThan(beforeSecondCommit);
   const latest = page.locator('[data-chart-id="supply-demand"] .legend-latest').first();
   await expect(latest).toContainText("22.2 GW");
   releaseFirst();
   await page.waitForTimeout(200);
   await expect(latest).toContainText("22.2 GW");
-  await expect(editor(page)).toHaveValue("Past 12 Hours");
+  await expect(editor(page)).toHaveValue("Past 4 Hours");
+});
+
+test("@keyboard input stays within the border and the picker fits short and narrow viewports", async ({
+  page,
+}) => {
+  for (const [width, height] of [
+    [428, 715],
+    [320, 568],
+    [844, 390],
+    [768, 900],
+    [1440, 800],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    for (let i = 0; i < 2; i++) {
+      const field = editor(page).first();
+      await expect(field).toBeVisible();
+      const contained = await field.evaluate((el) => {
+        const input = el.getBoundingClientRect(),
+          box = el.closest(".time-range-picker__input-shell")!.getBoundingClientRect();
+        return (
+          input.top >= box.top &&
+          input.bottom <= box.bottom &&
+          getComputedStyle(el).backgroundColor === "rgba(0, 0, 0, 0)" &&
+          input.right <= box.right
+        );
+      });
+      expect(contained).toBe(true);
+      const picker = await openPicker(page);
+      await expect(picker).toBeVisible();
+      for (const mode of ["presets", "More"]) {
+        if (mode === "More") await picker.getByRole("option", { name: "More" }).click();
+        await expect
+          .poll(() =>
+            picker.evaluate((el) => {
+              const rect = el.getBoundingClientRect();
+              return (
+                rect.top >= 0 &&
+                rect.left >= 0 &&
+                rect.bottom <= innerHeight + 1 &&
+                rect.right <= innerWidth + 1 &&
+                el.scrollWidth <= el.clientWidth + 1
+              );
+            }),
+          )
+          .toBe(true);
+      }
+      await page.keyboard.press("Escape");
+      await expect(picker).toBeHidden();
+      await page.locator(".overview-theme").click();
+    }
+  }
 });

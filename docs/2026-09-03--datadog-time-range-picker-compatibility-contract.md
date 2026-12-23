@@ -2,7 +2,7 @@
 
 Status: implemented and independently re-reviewed
 
-Inspected: 2026-09-03
+Rechecked on 2026-12-23 against the live DRUIDS examples at 1280 × 960 and 390 × 844.
 
 Behavior oracle: <https://docs.datadoghq.com/dashboards/guide/custom_time_frames/>
 
@@ -42,7 +42,7 @@ This contract is additive to `2026-09-01--time-range-picker-acceptance-contract.
 
 - UX review: More anchors to the toolbar's right edge to stay on screen and stacks vertically at narrow desktop widths; mobile uses 12px header padding and a 20px close icon within its 44px touch target. The closed mobile cluster is constrained to its container.
 
-- User-requested toolbar refinement: the desktop control and playback buttons are 42px high to align with Analyze, playback icons are 20px, and the timezone sits inline. These explicit ERCOT overrides are recorded separately from the unchanged DRUIDS reference measurements.
+- Desktop uses the 28px DRUIDS control and playback height, floating UTC offset, selected editable text, and nine reference durations in order. The 6h, 12h, 3d and 365d ERCOT shortcuts are available under More. The menu also includes the ERCOT calendar and time zone controls. On phones the same presets open in a sheet that follows the visible viewport, with 44px touch targets. A narrow closed control can omit the redundant duration badge. The existing ERCOT theme and market time zone remain in use. See also the [global time selector documentation](https://docs.datadoghq.com/dashboards/widgets/configuration/).
 
 - Missing years use the current year in the selected timezone.
 - Time-only values use the current local date. An end time not after its start advances one local day.

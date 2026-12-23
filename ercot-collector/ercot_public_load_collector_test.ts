@@ -556,7 +556,6 @@ Deno.test("runtime is explicitly disabled and fails honest when any secret is ab
     ERCOT_API_USERNAME: "account",
     ERCOT_API_PASSWORD: "password",
     ERCOT_PUBLIC_API_SUBSCRIPTION_KEY: "public-key",
-    ERCOT_ESR_API_SUBSCRIPTION_KEY: "esr-key",
     ERCOT_FORECAST_ENDPOINT: "http://receiver:8080/api/forecast-publications/ingest",
     METRICS_API_KEY: "metrics-key",
   }).forEach(([key, value]) => values.set(key, value));

@@ -4,7 +4,7 @@
   --trp-background: #0f172a;
   --trp-border: #334155;
   --trp-control: #111c30;
-  --trp-control-height: 42px;
+  --trp-control-height: 28px;
   --trp-control-text: #cbd5e1;
   --trp-error: #fca5a5;
   --trp-focus: #38bdf8;
@@ -39,6 +39,7 @@
 }
 
 .time-range-picker__input-shell {
+  box-sizing: border-box;
   align-items: center;
   background: var(--trp-control);
   border: 1px solid var(--trp-border);
@@ -67,7 +68,11 @@
   flex-shrink: 0;
   line-height: 12px;
   pointer-events: none;
-  padding-right: 8px;
+  position: absolute;
+  top: -7px;
+  left: 54px;
+  background: var(--trp-control);
+  padding: 0 3px;
   white-space: nowrap;
 }
 
@@ -98,7 +103,7 @@
   color: var(--trp-text);
   flex: 1;
   font: inherit;
-  height: calc(var(--trp-control-height) - 2px);
+  height: 100%;
   line-height: var(--trp-line-height);
   min-width: 0;
   outline: 0;
@@ -192,8 +197,8 @@
 }
 
 .time-range-picker__playback svg {
-  height: 20px;
-  width: 20px;
+  height: 16px;
+  width: 16px;
 }
 
 .time-range-picker__surface {
@@ -271,7 +276,7 @@
   box-sizing: border-box;
   display: grid;
   gap: 10px;
-  max-height: 308px;
+  max-height: 314px;
   overflow-y: auto;
   padding: 13px 15px;
   width: var(--trp-sidecar-width);
@@ -347,14 +352,14 @@
 
 .time-range-picker__calendar-grid {
   display: grid;
-  gap: 2px;
-  grid-template-columns: repeat(7, 1fr);
+  gap: 0;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 
 .time-range-picker__calendar-grid > span,
 .time-range-picker__calendar-grid > button {
   align-items: center;
-  aspect-ratio: 1;
+  height: 34px;
   background: transparent;
   border: 0;
   border-radius: 3px;
@@ -362,7 +367,7 @@
   display: flex;
   font: inherit;
   justify-content: center;
-  min-height: 36px;
+  min-height: 34px;
   min-width: 36px;
   padding: 0;
 }
@@ -370,7 +375,7 @@
 .time-range-picker .time-range-picker__calendar-grid > button {
   border: 0;
   border-radius: 3px;
-  min-height: 36px;
+  min-height: 34px;
   padding: 0;
 }
 
@@ -420,7 +425,10 @@
   display: flex;
   inset: 0;
   justify-content: center;
-  padding-top: max(12px, env(safe-area-inset-top));
+  box-sizing: border-box;
+  height: 100dvh;
+  padding: max(12px, env(safe-area-inset-top)) env(safe-area-inset-right) 0
+    env(safe-area-inset-left);
   position: fixed;
   z-index: 100;
 }
@@ -428,13 +436,19 @@
 .time-range-picker__surface--mobile {
   border-bottom: 0;
   border-radius: 8px 8px 0 0;
-  max-height: calc(100dvh - max(12px, env(safe-area-inset-top)));
+  max-height: 100%;
+  box-sizing: border-box;
+  overscroll-behavior: contain;
   overflow: auto;
   padding-bottom: max(10px, env(safe-area-inset-bottom));
   width: 100%;
 }
 
 .time-range-picker__mobile-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--trp-background);
   align-items: center;
   border-bottom: 1px solid var(--trp-border);
   display: flex;
@@ -473,10 +487,6 @@
   width: 100%;
 }
 
-.time-range-picker__input-shell--sheet .time-range-picker__input {
-  height: 44px;
-}
-
 .time-range-picker--mobile .time-range-picker__cluster {
   width: 100%;
 }
@@ -486,13 +496,6 @@
   height: 44px;
   min-width: 0;
   width: auto;
-}
-
-.time-range-picker--mobile
-  .time-range-picker__cluster
-  > .time-range-picker__input-shell
-  .time-range-picker__input {
-  height: 44px;
 }
 
 .time-range-picker--mobile .time-range-picker__playback button {
@@ -527,7 +530,7 @@
   }
 }
 
-@media (max-width: 700px) {
+@media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
   .time-range-picker__cluster {
     width: 100%;
   }
@@ -539,10 +542,6 @@
     width: auto;
   }
 
-  .time-range-picker__cluster > .time-range-picker__input-shell .time-range-picker__input {
-    height: 44px;
-  }
-
   .time-range-picker__playback button {
     height: 44px;
     min-height: 44px;
@@ -551,6 +550,7 @@
   }
 
   .time-range-picker__surface--mobile .time-range-picker__panels {
+    grid-template-columns: minmax(0, 1fr);
     display: grid;
   }
 
@@ -582,4 +582,105 @@
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+.time-range-picker__input-shell input.time-range-picker__input {
+  box-sizing: border-box;
+  appearance: none;
+  min-width: 0;
+  min-height: 0;
+  max-height: 100%;
+  height: 100%;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.time-range-picker__input-shell--sheet input.time-range-picker__input {
+  font-size: 16px;
+}
+.time-range-picker__surface--mobile .time-range-picker__calendar-grid button {
+  min-width: 0;
+  width: 100%;
+}
+.time-range-picker__surface--desktop {
+  max-width: calc(100vw - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* Paint the mobile border inside the full 44px touch target. */
+.time-range-picker--mobile .time-range-picker__input-shell,
+.time-range-picker__input-shell--sheet {
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--trp-border);
+}
+.time-range-picker--mobile .time-range-picker__input-shell:focus-within,
+.time-range-picker__input-shell--sheet:focus-within {
+  box-shadow: inset 0 0 0 2px var(--trp-focus);
+}
+
+.time-range-picker__calendar header strong {
+  margin-right: auto;
+}
+.time-range-picker__calendar-grid > button {
+  aspect-ratio: auto;
+  height: 34px;
+}
+.time-range-picker__surface--mobile .time-range-picker__calendar-grid > button {
+  height: 44px;
+}
+.control-bar .time-range-picker input.time-range-picker__input {
+  color: var(--trp-text);
+  background: transparent;
+}
+.control-bar .time-range-picker .time-range-picker__playback button:nth-child(2) {
+  background: var(--trp-selected);
+  color: white;
+}
+.time-range-picker--mobile {
+  flex: 1;
+  min-width: 0;
+}
+.time-range-picker--mobile .time-range-picker__playback button {
+  width: 44px;
+}
+.time-range-picker__backdrop.picker-light
+  .time-range-picker__option:is(:hover, :focus-visible, [aria-selected="true"]),
+[data-overview-theme="light"]
+  .time-range-picker
+  .time-range-picker__option:is(:hover, :focus-visible, [aria-selected="true"]) {
+  color: white;
+  background: var(--trp-selected);
+}
+@media (max-width: 374px) {
+  .time-range-picker--mobile .time-range-picker__cluster .time-range-picker__pill {
+    display: none;
+  }
+  .time-range-picker--mobile .time-range-picker__cluster .time-range-picker__offset {
+    left: 6px;
+  }
+}
+
+.time-range-picker__surface--desktop
+  .time-range-picker__calendar-grid
+  > button:not([data-in-range="true"], [aria-pressed="true"], :hover, :focus-visible),
+.time-range-picker__surface--desktop
+  .time-range-picker__option:not([aria-selected="true"], :hover, :focus-visible) {
+  background: transparent;
+  color: var(--trp-text);
+}
+.time-range-picker__surface--desktop
+  .time-range-picker__option:is(:hover, :focus-visible, [aria-selected="true"]) {
+  background: var(--trp-selected);
+  color: white;
+}
+.control-bar .time-range-picker .time-range-picker__playback button:nth-child(2) {
+  color: white;
+}
+.time-range-picker__surface--desktop .time-range-picker__more {
+  gap: 6px;
+  padding: 10px 12px;
+}
+.time-range-picker__surface--desktop .time-range-picker__more section > span {
+  margin-bottom: 2px;
 }

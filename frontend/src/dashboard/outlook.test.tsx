@@ -1,3 +1,4 @@
+import { projection } from "./NextDayOutlook";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -215,4 +216,25 @@ describe("Grid Outlook contract", () => {
     expect(html).toContain("Weather observations: failed, data stale");
     expect(html).not.toContain(">Current observations only<");
   });
+});
+
+it("aligns fuel forecasts by hour, preserves zeros and gaps, and calculates margins from adequacy alone", () => {
+  const supply = {
+    issued_at: NOW - 600,
+    source_health: null,
+    rows: [{ target_ts: NOW + 3600, forecast_mw: 0 }],
+  };
+  const raw = { ...fixture(), renewables: { solar: supply } };
+  const data = parseOutlookResponse(raw);
+  data.adequacy.rows.splice(1, 1);
+  const result = projection(data, NOW, 48);
+  expect(result.rows[0]?.margin).toBe(12.5);
+  expect(result.rows[0]?.solar).toBe(0);
+  expect(result.rows[1]?.solar).toBeUndefined();
+  expect(result.rows[1]?.margin).toBeNull();
+  expect(result.reserveCount).toBe(47);
+  expect(result.peak?.ts).toBe(NOW + 48 * 3600);
+  expect(projection(data, NOW, 24).low?.ts).toBe(NOW + 24 * 3600);
+  supply.rows.push(supply.rows[0]!);
+  expect(() => parseOutlookResponse(raw)).toThrow(/ordering/);
 });
