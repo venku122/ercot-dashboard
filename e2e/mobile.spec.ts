@@ -339,7 +339,7 @@ test("visual regression empty lifecycle state @mobile-vri", async ({ page }) => 
   await page.goto("/");
   const card = page.locator('[data-chart-id="supply-demand"]');
   await card.scrollIntoViewIfNeeded();
-  await expect(card).toHaveScreenshot("empty-lifecycle-chart-mobile.png");
+  await expect.soft(card).toHaveScreenshot("empty-lifecycle-chart-mobile.png");
 });
 
 test("P0 view navigation updates URL, content, and focus @mobile-core", async ({ page }) => {
@@ -543,19 +543,19 @@ test("progressive-disclosure mobile visual states @mobile-vri", async ({ page })
     "aria-label",
     /[1-9]\d* observations/,
   );
-  await expect(page).toHaveScreenshot("progressive-overview-mobile.png");
+  await expect.soft(page).toHaveScreenshot("progressive-overview-mobile.png");
 
   await page.getByRole("button", { name: "Outlook view" }).click();
   await expect(page.getByLabel("Grid Outlook summary")).toBeVisible();
-  await expect(page).toHaveScreenshot("progressive-outlook-mobile.png");
+  await expect.soft(page).toHaveScreenshot("progressive-outlook-mobile.png");
 
   await openMoreView(page, "Advanced");
   await expect(page.getByRole("heading", { name: "Grid Signals", exact: true })).toBeVisible();
-  await expect(page).toHaveScreenshot("progressive-advanced-mobile.png");
+  await expect.soft(page).toHaveScreenshot("progressive-advanced-mobile.png");
 
   await openMoreView(page, "Diagnostics");
   await expect(page.getByLabel("System health details")).toBeVisible();
-  await expect(page).toHaveScreenshot("progressive-diagnostics-mobile.png");
+  await expect.soft(page).toHaveScreenshot("progressive-diagnostics-mobile.png");
 });
 
 test("mobile visual evidence states @mobile-vri", async ({ page }) => {
@@ -710,7 +710,7 @@ test("landscape inspect remains usable @landscape-vri", async ({ page }) => {
   const inspect = page.getByRole("dialog", { name: "Inspect Supply and demand" });
   await expect(inspect).toBeVisible();
   await expectNoHorizontalOverflow(page);
-  await expect(inspect).toHaveScreenshot("mobile-inspect-landscape.png");
+  await expect.soft(inspect).toHaveScreenshot("mobile-inspect-landscape.png");
 });
 
 test("iPad weather and advanced analytics remain readable in both orientations @tablet", async ({

@@ -566,9 +566,7 @@
     gap: 4px;
     width: 100%;
   }
-  .dashboard-shell:has(.homepage-workspace) .compact-control-bar .time-range-picker__playback {
-    display: none;
-  }
+
   .dashboard-shell:has(.homepage-workspace) .compact-control-bar > button {
     font-size: 11px;
     padding: 4px;
@@ -988,4 +986,22 @@ body:has([data-overview-theme="light"]) {
   .overview-group :is([data-chart-id="storage"], [data-chart-id="fuel-mix"]) .legend-reservation {
     min-height: 88px;
   }
+}
+
+.control-bar.compact-control-bar:has(.time-range-picker--mobile) > button {
+  width: 44px;
+  min-width: 44px;
+  flex: none;
+  padding: 0;
+}
+.control-bar.compact-control-bar:has(.time-range-picker--desktop) > button {
+  height: 28px;
+  min-height: 28px;
+  padding-block: 0;
+  font-size: 13px;
+}
+.dashboard-shell[data-overview-theme="light"] .control-bar.compact-control-bar > button {
+  background: white;
+  color: var(--ink);
+  border-color: var(--rule);
 }

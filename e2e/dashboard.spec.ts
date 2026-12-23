@@ -917,7 +917,7 @@ test("visual regression empty lifecycle state", async ({ page }) => {
   });
   const card = page.locator('[data-chart-id="supply-demand"]');
   await card.scrollIntoViewIfNeeded();
-  await expect(card).toHaveScreenshot("empty-lifecycle-chart-desktop.png");
+  await expect.soft(card).toHaveScreenshot("empty-lifecycle-chart-desktop.png");
 });
 
 test("alerts are actionable, interpretive, material, and free of collector noise", async ({
@@ -1168,19 +1168,19 @@ test("view changes clear chart-specific inspect state and legacy inspect links f
 test("visual regression progressive-disclosure desktop views", async ({ page }) => {
   await installApi(page);
   await page.goto("/?view=overview");
-  await expect(page).toHaveScreenshot("progressive-overview-desktop.png");
+  await expect.soft(page).toHaveScreenshot("progressive-overview-desktop.png");
 
   await page.getByRole("button", { name: "Outlook view" }).click();
   await expect(page.getByLabel("Grid Outlook summary")).toBeVisible();
-  await expect(page).toHaveScreenshot("progressive-outlook-desktop.png");
+  await expect.soft(page).toHaveScreenshot("progressive-outlook-desktop.png");
 
   await openMoreView(page, "Advanced");
   await expect(page.getByRole("heading", { name: "Grid Signals", exact: true })).toBeVisible();
-  await expect(page).toHaveScreenshot("progressive-advanced-desktop.png");
+  await expect.soft(page).toHaveScreenshot("progressive-advanced-desktop.png");
 
   await openMoreView(page, "Diagnostics");
   await expect(page.getByLabel("System health details")).toBeVisible();
-  await expect(page).toHaveScreenshot("progressive-diagnostics-desktop.png");
+  await expect.soft(page).toHaveScreenshot("progressive-diagnostics-desktop.png");
 });
 
 for (const scenario of ["normal", "spike", "negative", "stale"] as const) {
@@ -1217,7 +1217,7 @@ test("visual regression storage charging", async ({ page }) => {
   await storage.evaluate((element) => element.scrollIntoView({ block: "end" }));
   await expect(storage).toHaveAttribute("data-visible", "true");
   await expect(storage.locator(".chart-placeholder")).toHaveCount(0);
-  await expect(storage).toHaveScreenshot("storage-charging.png", {
+  await expect.soft(storage).toHaveScreenshot("storage-charging.png", {
     maxDiffPixelRatio: 0.02,
   });
 });
@@ -1227,7 +1227,7 @@ test("visual regression structured operational alert", async ({ page }) => {
   await page.goto("/");
   const alert = page.getByLabel("Active grid alerts");
   await expect(alert).toContainText("Recommended action");
-  await expect(alert).toHaveScreenshot("structured-operational-alert.png");
+  await expect.soft(alert).toHaveScreenshot("structured-operational-alert.png");
 });
 
 test("visual regression Grid Health Score", async ({ page }) => {
@@ -1236,7 +1236,7 @@ test("visual regression Grid Health Score", async ({ page }) => {
   const scoreDetails = page.locator(".grid-health-details");
   await scoreDetails.getByText("Grid Health inputs and scoring", { exact: true }).click();
   await expect(page.getByLabel("Grid Health Score factors").getByRole("listitem")).toHaveCount(8);
-  await expect(scoreDetails).toHaveScreenshot("grid-health-score.png");
+  await expect.soft(scoreDetails).toHaveScreenshot("grid-health-score.png");
 });
 
 test("visual regression analytical dashboard", async ({ page }) => {
@@ -1251,7 +1251,7 @@ test("visual regression analytical dashboard", async ({ page }) => {
   }
   await expect(page.locator(".chart-placeholder")).toHaveCount(0);
   await page.evaluate(() => window.scrollTo(0, 0));
-  await expect(page).toHaveScreenshot("analytical-dashboard.png", { fullPage: true });
+  await expect.soft(page).toHaveScreenshot("analytical-dashboard.png", { fullPage: true });
 });
 
 test("overview performance budgets cover layout, keyboard tables and range updates", async ({

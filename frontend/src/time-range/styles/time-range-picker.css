@@ -4,7 +4,7 @@
   --trp-background: #0f172a;
   --trp-border: #334155;
   --trp-control: #111c30;
-  --trp-control-height: 42px;
+  --trp-control-height: 28px;
   --trp-control-text: #cbd5e1;
   --trp-error: #fca5a5;
   --trp-focus: #38bdf8;
@@ -39,7 +39,6 @@
 }
 
 .time-range-picker__input-shell {
-  overflow: hidden;
   box-sizing: border-box;
   align-items: center;
   background: var(--trp-control);
@@ -69,7 +68,11 @@
   flex-shrink: 0;
   line-height: 12px;
   pointer-events: none;
-  padding-right: 8px;
+  position: absolute;
+  top: -7px;
+  left: 54px;
+  background: var(--trp-control);
+  padding: 0 3px;
   white-space: nowrap;
 }
 
@@ -194,8 +197,8 @@
 }
 
 .time-range-picker__playback svg {
-  height: 20px;
-  width: 20px;
+  height: 16px;
+  width: 16px;
 }
 
 .time-range-picker__surface {
@@ -273,7 +276,7 @@
   box-sizing: border-box;
   display: grid;
   gap: 10px;
-  max-height: 308px;
+  max-height: 314px;
   overflow-y: auto;
   padding: 13px 15px;
   width: var(--trp-sidecar-width);
@@ -349,14 +352,14 @@
 
 .time-range-picker__calendar-grid {
   display: grid;
-  gap: 2px;
+  gap: 0;
   grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 
 .time-range-picker__calendar-grid > span,
 .time-range-picker__calendar-grid > button {
   align-items: center;
-  aspect-ratio: 1;
+  height: 34px;
   background: transparent;
   border: 0;
   border-radius: 3px;
@@ -364,7 +367,7 @@
   display: flex;
   font: inherit;
   justify-content: center;
-  min-height: 36px;
+  min-height: 34px;
   min-width: 36px;
   padding: 0;
 }
@@ -372,7 +375,7 @@
 .time-range-picker .time-range-picker__calendar-grid > button {
   border: 0;
   border-radius: 3px;
-  min-height: 36px;
+  min-height: 34px;
   padding: 0;
 }
 
@@ -614,4 +617,70 @@
 .time-range-picker--mobile .time-range-picker__input-shell:focus-within,
 .time-range-picker__input-shell--sheet:focus-within {
   box-shadow: inset 0 0 0 2px var(--trp-focus);
+}
+
+.time-range-picker__calendar header strong {
+  margin-right: auto;
+}
+.time-range-picker__calendar-grid > button {
+  aspect-ratio: auto;
+  height: 34px;
+}
+.time-range-picker__surface--mobile .time-range-picker__calendar-grid > button {
+  height: 44px;
+}
+.control-bar .time-range-picker input.time-range-picker__input {
+  color: var(--trp-text);
+  background: transparent;
+}
+.control-bar .time-range-picker .time-range-picker__playback button:nth-child(2) {
+  background: var(--trp-selected);
+  color: white;
+}
+.time-range-picker--mobile {
+  flex: 1;
+  min-width: 0;
+}
+.time-range-picker--mobile .time-range-picker__playback button {
+  width: 44px;
+}
+.time-range-picker__backdrop.picker-light
+  .time-range-picker__option:is(:hover, :focus-visible, [aria-selected="true"]),
+[data-overview-theme="light"]
+  .time-range-picker
+  .time-range-picker__option:is(:hover, :focus-visible, [aria-selected="true"]) {
+  color: white;
+  background: var(--trp-selected);
+}
+@media (max-width: 374px) {
+  .time-range-picker--mobile .time-range-picker__cluster .time-range-picker__pill {
+    display: none;
+  }
+  .time-range-picker--mobile .time-range-picker__cluster .time-range-picker__offset {
+    left: 6px;
+  }
+}
+
+.time-range-picker__surface--desktop
+  .time-range-picker__calendar-grid
+  > button:not([data-in-range="true"], [aria-pressed="true"], :hover, :focus-visible),
+.time-range-picker__surface--desktop
+  .time-range-picker__option:not([aria-selected="true"], :hover, :focus-visible) {
+  background: transparent;
+  color: var(--trp-text);
+}
+.time-range-picker__surface--desktop
+  .time-range-picker__option:is(:hover, :focus-visible, [aria-selected="true"]) {
+  background: var(--trp-selected);
+  color: white;
+}
+.control-bar .time-range-picker .time-range-picker__playback button:nth-child(2) {
+  color: white;
+}
+.time-range-picker__surface--desktop .time-range-picker__more {
+  gap: 6px;
+  padding: 10px 12px;
+}
+.time-range-picker__surface--desktop .time-range-picker__more section > span {
+  margin-bottom: 2px;
 }

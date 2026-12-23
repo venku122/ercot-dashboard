@@ -61,6 +61,7 @@ import { buildOperatingSummary } from "./dashboard/operating-summary";
 import {
   ERCOT_CALENDAR_PRESETS,
   ERCOT_DURATION_PRESETS,
+  EXTRA_DURATION_PRESETS,
   ERCOT_TIME_RANGE_CONFIG,
   toErcotTimeState,
 } from "./dashboard/time-range-adapter";
@@ -1184,8 +1185,9 @@ export function App() {
 
   const quickRanges = (
     <div className="overview-ranges" role="group" aria-label="Quick time ranges">
-      {ERCOT_DURATION_PRESETS.filter((p) => [6, 12, 24].includes(p.durationMs / 3600000)).map(
-        (p) => (
+      {[...EXTRA_DURATION_PRESETS, ...ERCOT_DURATION_PRESETS]
+        .filter((p) => [6, 12, 24].includes(p.durationMs / 3600000))
+        .map((p) => (
           <button
             key={p.id}
             type="button"
@@ -1202,8 +1204,7 @@ export function App() {
           >
             {p.durationMs / 3600000}h
           </button>
-        ),
-      )}
+        ))}
     </div>
   );
   const renderChart = (
@@ -1315,9 +1316,10 @@ export function App() {
               config={ERCOT_TIME_RANGE_CONFIG}
               nowMs={clockMs}
               onCommit={(time) => setState((current) => ({ ...current, time }))}
-              portalClassName={light ? "picker-light" : ""}
+              portalClassName={light && selectedView === "overview" ? "picker-light" : ""}
               presentation={isMobile ? "mobile" : "desktop"}
               presets={ERCOT_DURATION_PRESETS}
+              extraPresets={EXTRA_DURATION_PRESETS}
               timezoneOptions={["America/Chicago", "UTC", "America/New_York"]}
               value={state.time}
             />
@@ -1326,7 +1328,22 @@ export function App() {
               onClick={() => setMobileDialog("controls")}
               ref={controlsTriggerRef}
             >
-              Time &amp; compare
+              <span className={isMobile ? "sr-only" : undefined}>Time &amp; compare</span>
+              {isMobile ? (
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 20 20"
+                  aria-hidden="true"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                >
+                  <path d="M2 6h5m4 0h7M2 14h9m4 0h3" />
+                  <circle cx="9" cy="6" r="2" />
+                  <circle cx="13" cy="14" r="2" />
+                </svg>
+              ) : null}
             </Button>
           </section>
         )}

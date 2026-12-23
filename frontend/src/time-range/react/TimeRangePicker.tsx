@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useId,
   useMemo,
   useRef,
@@ -105,6 +106,7 @@ export type TimeRangePickerProps = {
   presentation?: "desktop" | "mobile";
   portalClassName?: string;
   presets: readonly DurationPreset[];
+  extraPresets?: readonly DurationPreset[];
   style?: CSSProperties;
   timezoneOptions: readonly string[];
   value: TimeRangeValue;
@@ -130,7 +132,7 @@ const FOCUSABLE = "button:not([disabled]), input:not([disabled]), select:not([di
 function Icon({
   kind,
 }: {
-  kind: "back" | "calendar" | "close" | "forward" | "more" | "pause" | "play";
+  kind: "previous" | "next" | "back" | "calendar" | "close" | "forward" | "more" | "pause" | "play";
 }) {
   if (kind === "pause") {
     return (
@@ -169,11 +171,18 @@ function Icon({
       </svg>
     );
   }
+  if (kind === "previous" || kind === "next") {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 16 16">
+        <path d={kind === "next" ? "M1 2l7 6-7 6zm7 0 7 6-7 6z" : "M15 2 8 8l7 6zm-7 0L1 8l7 6z"} />
+      </svg>
+    );
+  }
   const forward = kind === "forward";
   return (
     <svg aria-hidden="true" viewBox="0 0 16 16">
       <path
-        d={forward ? "m5 3 5 5-5 5m5-10v10" : "m11 3-5 5 5 5M6 3v10"}
+        d={forward ? "M3 8h10m-5-5 5 5-5 5" : "M13 8H3m5-5L3 8l5 5"}
         fill="none"
         stroke="currentColor"
         strokeLinecap="round"
@@ -228,6 +237,7 @@ export function TimeRangePicker({
   presentation = "desktop",
   portalClassName = "",
   presets,
+  extraPresets = [],
   style,
   timezoneOptions,
   value,
@@ -316,7 +326,7 @@ export function TimeRangePicker({
   const openPicker = (replaceExpression = false) => {
     const selectedPresetId =
       value.selection.kind === "relative" ? value.selection.presetId : undefined;
-    setDraftExpression(replaceExpression ? "" : committedExpression);
+    setDraftExpression(committedExpression);
     setError(null);
     setErrorCode(null);
     setMode("presets");
@@ -329,6 +339,10 @@ export function TimeRangePicker({
     );
     setOpen(true);
   };
+
+  useLayoutEffect(() => {
+    if (open && presentation === "desktop") inputRef.current?.select();
+  }, [open, presentation]);
 
   const commit = (next: TimeRangeValue) => {
     const invalid = validateTimeRangeValue(next, nowMs, config);
@@ -424,6 +438,15 @@ export function TimeRangePicker({
       }
     }
     fit();
+    if (presentation === "mobile") {
+      const guide = surface.querySelector<HTMLElement>(".time-range-picker__more");
+      surface.scrollTop = guide
+        ? guide.getBoundingClientRect().top -
+          surface.getBoundingClientRect().top +
+          surface.scrollTop -
+          (surface.querySelector(".time-range-picker__mobile-heading")?.clientHeight ?? 0)
+        : 0;
+    }
     window.addEventListener("resize", fit);
     window.addEventListener("scroll", fit);
     viewport?.addEventListener("resize", fit);
@@ -442,9 +465,11 @@ export function TimeRangePicker({
     if (presentation === "mobile") {
       const previousOverflow = document.body.style.overflow;
       document.body.style.overflow = "hidden";
-      requestAnimationFrame(() =>
-        surfaceRef.current?.querySelector<HTMLInputElement>(".time-range-picker__input")?.focus(),
+      const field = surfaceRef.current?.querySelector<HTMLInputElement>(
+        ".time-range-picker__input",
       );
+      field?.focus({ preventScroll: true });
+      field?.select();
       return () => {
         document.body.style.overflow = previousOverflow;
       };
@@ -509,7 +534,7 @@ export function TimeRangePicker({
     const input = event.currentTarget;
     const start = input.selectionStart ?? 0;
     const end = input.selectionEnd ?? start;
-    if (start === end) {
+    if (start === end || (start === 0 && end === input.value.length)) {
       event.preventDefault();
       if (!open) openPicker();
       else {
@@ -590,7 +615,9 @@ export function TimeRangePicker({
           setErrorCode(null);
         }}
         onClick={() => {
-          if (!open) openPicker(true);
+          if (!open) {
+            openPicker(true);
+          }
         }}
         onKeyDown={onInputKeyDown}
         ref={mobile ? undefined : inputRef}
@@ -704,6 +731,17 @@ export function TimeRangePicker({
           </button>
         </section>
         <section>
+          {extraPresets.map((preset) => (
+            <button
+              type="button"
+              key={preset.id}
+              onClick={() =>
+                commit(createRelativeRange(preset.durationMs, preset.id, value.timezone))
+              }
+            >
+              {preset.label}
+            </button>
+          ))}
           <span>{text.calendarPresets}</span>
           <div>
             {calendarPresets.map((preset) => (
@@ -740,6 +778,7 @@ export function TimeRangePicker({
     mode === "calendar" ? (
       <div aria-label={text.calendarRange} className="time-range-picker__calendar">
         <header>
+          <strong>{monthLabel}</strong>
           <button
             aria-label={text.previousMonth}
             onClick={() =>
@@ -752,7 +791,6 @@ export function TimeRangePicker({
           >
             <Icon kind="back" />
           </button>
-          <strong>{monthLabel}</strong>
           <button
             aria-label={text.nextMonth}
             onClick={() =>
@@ -893,7 +931,7 @@ export function TimeRangePicker({
             onClick={() => commit(navigateTimeRange(value, -1, nowMs, config))}
             type="button"
           >
-            <Icon kind="back" />
+            <Icon kind="previous" />
           </button>
           <button
             aria-label={
@@ -914,7 +952,7 @@ export function TimeRangePicker({
             onClick={() => commit(navigateTimeRange(value, 1, nowMs, config))}
             type="button"
           >
-            <Icon kind="forward" />
+            <Icon kind="next" />
           </button>
         </div>
       </div>

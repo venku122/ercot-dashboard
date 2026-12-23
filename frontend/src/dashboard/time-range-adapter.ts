@@ -23,14 +23,21 @@ export const ERCOT_TIME_RANGE_CONFIG: TimeRangeConfig = {
 };
 
 export const ERCOT_DURATION_PRESETS: readonly DurationPreset[] = [
-  { durationMs: HOUR_MS, id: "past-1-hour", label: "Past 1 hour" },
-  { durationMs: 6 * HOUR_MS, id: "past-6-hours", label: "Past 6 hours" },
-  { durationMs: 12 * HOUR_MS, id: "past-12-hours", label: "Past 12 hours" },
-  { durationMs: 24 * HOUR_MS, id: "past-24-hours", label: "Past 24 hours" },
-  { durationMs: 3 * DAY_MS, id: "past-3-days", label: "Past 3 days" },
-  { durationMs: 7 * DAY_MS, id: "past-7-days", label: "Past 7 days" },
-  { durationMs: 30 * DAY_MS, id: "past-30-days", label: "Past 30 days" },
-  { durationMs: 365 * DAY_MS, id: "past-12-months", label: "Past 12 months" },
+  { durationMs: 300000, id: "past-5-minutes", label: "Past 5 Minutes" },
+  { durationMs: 900000, id: "past-15-minutes", label: "Past 15 Minutes" },
+  { durationMs: 1800000, id: "past-30-minutes", label: "Past 30 Minutes" },
+  { durationMs: HOUR_MS, id: "past-1-hour", label: "Past 1 Hour" },
+  { durationMs: 4 * HOUR_MS, id: "past-4-hours", label: "Past 4 Hours" },
+  { durationMs: DAY_MS, id: "past-24-hours", label: "Past 1 Day" },
+  { durationMs: 2 * DAY_MS, id: "past-2-days", label: "Past 2 Days" },
+  { durationMs: 7 * DAY_MS, id: "past-7-days", label: "Past 1 Week" },
+  { durationMs: 30 * DAY_MS, id: "past-30-days", label: "Past 1 Month" },
+];
+export const EXTRA_DURATION_PRESETS: readonly DurationPreset[] = [
+  { durationMs: 6 * HOUR_MS, id: "past-6-hours", label: "Past 6 Hours" },
+  { durationMs: 12 * HOUR_MS, id: "past-12-hours", label: "Past 12 Hours" },
+  { durationMs: 3 * DAY_MS, id: "past-3-days", label: "Past 3 Days" },
+  { durationMs: 365 * DAY_MS, id: "past-12-months", label: "Past 12 Months" },
 ];
 
 export const ERCOT_CALENDAR_PRESETS: readonly CalendarPreset[] = [
@@ -50,7 +57,9 @@ function finiteSeconds(value: string | null): number | null {
 }
 
 function presetForDuration(durationMs: number): DurationPreset | undefined {
-  return ERCOT_DURATION_PRESETS.find((preset) => preset.durationMs === durationMs);
+  return [...ERCOT_DURATION_PRESETS, ...EXTRA_DURATION_PRESETS].find(
+    (preset) => preset.durationMs === durationMs,
+  );
 }
 
 export function toErcotTimeState(value: TimeRangeValue, nowMs: number): TimeState {

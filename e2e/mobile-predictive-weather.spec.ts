@@ -45,7 +45,7 @@ test("predictive weather has stable mobile evidence @mobile-vri", async ({ page 
   await page.locator(".mobile-section-nav").evaluate((element) => {
     (element as HTMLElement).style.visibility = "hidden";
   });
-  await expect(panel).toHaveScreenshot("predictive-weather-mobile.png");
+  await expect.soft(panel).toHaveScreenshot("predictive-weather-mobile.png");
   await panel.getByText("Exact NWS forecast intervals").click();
   await expect(
     panel.getByRole("region", { name: "Dallas/Fort Worth exact NWS forecast intervals" }),

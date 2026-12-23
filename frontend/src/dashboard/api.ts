@@ -1166,7 +1166,10 @@ export async function loadPairedHeadroom(
   realtime = false,
 ): Promise<LoadedSeries> {
   const comparison = compareWindow(compare, time, customCompareSeconds);
-  async function read(start: number, end: number) {
+  async function read(from: number, to: number) {
+    // Receiver timestamps are whole seconds. Keep only points inside the exact window.
+    const start = Math.ceil(from),
+      end = Math.floor(to);
     const result = await fetchJson<{
       basis: string;
       points: Point[];
