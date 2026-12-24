@@ -1,0 +1,61 @@
+.settlement-prices {
+  min-width: 0;
+}
+.settlement-prices.market-comparison {
+  grid-column: 1 / -1;
+  margin: 12px 0;
+  padding: 16px;
+}
+.settlement-prices .price-scroll {
+  overflow: auto;
+  max-height: 320px;
+  scrollbar-gutter: stable;
+}
+.settlement-prices .price-scroll th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface, #0e1827);
+}
+.settlement-prices .price-scroll :is(td, th):not(:first-child) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.settlement-prices .price-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.settlement-prices .price-summary a {
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  text-underline-offset: 3px;
+  color: inherit;
+}
+.settlement-prices .price-scroll :is(td, th):nth-child(2) {
+  padding-right: 8px;
+}
+.settlement-prices td.price-negative {
+  box-shadow: inset -3px 0 #2dd4bf;
+  font-weight: 700;
+}
+.settlement-prices td.price-spike {
+  box-shadow: inset -3px 0 #f59e0b;
+  font-weight: 700;
+}
+.settlement-prices select {
+  max-width: 100%;
+  min-width: 0;
+}
+@media (max-width: 767px) {
+  .settlement-prices .price-summary a {
+    min-height: 44px;
+  }
+  .settlement-prices td button {
+    padding: 3px 4px;
+  }
+}

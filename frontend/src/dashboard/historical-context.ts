@@ -40,7 +40,10 @@ export type HistoricalExtrema = {
   coverage: Omit<HistoricalCoverage, "state"> | null;
 };
 
+export type HistoricalHourPeak = HistoricalValue &
+  Pick<HistoricalCoverage, "observed_count" | "expected_count">;
 export type HistoricalContextSummary = {
+  prior_60_day_hour_peaks?: HistoricalHourPeak[];
   schema: 1;
   policy: typeof HISTORICAL_CONTEXT_POLICY;
   methodology: typeof HISTORICAL_CONTEXT_METHODOLOGY;
@@ -264,25 +267,63 @@ function intervalMatchesChicagoIdentity(
   hour: number,
 ): boolean {
   return intervals.every((interval) => {
-    const parts = Object.fromEntries(
-      CHICAGO_PARTS.formatToParts(new Date(interval.start * 1_000))
-        .filter((part) => part.type !== "literal")
-        .map((part) => [part.type, part.value]),
-    );
-    return (
-      `${parts["year"]}-${parts["month"]}-${parts["day"]}` === date &&
-      Number(parts["hour"]) === hour
-    );
+    const identity = chicagoIdentity(interval.start);
+    return identity.date === date && identity.hour === hour;
   });
 }
 
-function chicagoDate(timestamp: number): string {
+function chicagoIdentity(timestamp: number) {
   const parts = Object.fromEntries(
     CHICAGO_PARTS.formatToParts(new Date(timestamp * 1_000))
       .filter((part) => part.type !== "literal")
       .map((part) => [part.type, part.value]),
   );
-  return `${parts["year"]}-${parts["month"]}-${parts["day"]}`;
+  return {
+    date: `${parts["year"]}-${parts["month"]}-${parts["day"]}`,
+    hour: Number(parts["hour"]),
+  };
+}
+
+function parseRecentPeaks(
+  value: unknown,
+  selectedDate: string,
+  hour: number,
+): HistoricalHourPeak[] {
+  const code = "invalid_historical_context";
+  if (!Array.isArray(value) || value.length > 60) throw new Error(code);
+  let previous = "";
+  return value.map((entry) => {
+    const peak = object(entry, code);
+    exact(peak, ["timestamp", "value", "observed_count", "expected_count"], code);
+    const timestamp = integer(peak["timestamp"], code);
+    const { date, hour: localHour } = chicagoIdentity(timestamp);
+    const daysAgo = (Date.parse(selectedDate) - Date.parse(date)) / 86_400_000;
+    const observed = integer(peak["observed_count"], code);
+    const expected = integer(peak["expected_count"], code);
+    const sameHour = (ts: number) => {
+      const identity = chicagoIdentity(ts);
+      return identity.date === date && identity.hour === hour;
+    };
+    const repeated = hour === 1 && (sameHour(timestamp - 3600) || sameHour(timestamp + 3600));
+    if (
+      date <= previous ||
+      daysAgo < 1 ||
+      daysAgo > 60 ||
+      timestamp % 300 !== 0 ||
+      localHour !== hour ||
+      expected !== (repeated ? 24 : 12) ||
+      observed > expected ||
+      observed / expected < 0.8
+    )
+      throw new Error(code);
+    previous = date;
+    return {
+      timestamp,
+      value: finite(peak["value"], code),
+      observed_count: observed,
+      expected_count: expected,
+    };
+  });
 }
 
 function meteorologicalSeason(date: string): "DJF" | "MAM" | "JJA" | "SON" {
@@ -373,7 +414,9 @@ function parseExtrema(
     (item["state"] === "qualified" && (!coverage || coverage.ratio < 0.8)) ||
     (item["state"] === "partial" && (!coverage || coverage.observed_count === 0)) ||
     (item["state"] === "unavailable" && (minimum !== null || maximum !== null)) ||
+    (item["state"] === "unavailable" && (coverage?.observed_count ?? 0) > 0) ||
     (coverage !== null &&
+      coverage.observed_count > 0 &&
       (coverage.first_observed_at! < start! || coverage.last_observed_at! >= end)) ||
     (minimum !== null && (minimum.timestamp < start! || minimum.timestamp >= end)) ||
     (maximum !== null && (maximum.timestamp < start! || maximum.timestamp >= end))
@@ -399,7 +442,7 @@ export function historicalContextResolverUrl(asOf: number): string {
   if (!Number.isSafeInteger(asOf) || asOf < 0 || asOf % 3_600 !== 0) {
     throw new Error("invalid_historical_context_as_of");
   }
-  return `/api/v1/historical-context?series_key=${HISTORICAL_CONTEXT_SERIES_KEY}&as_of=${String(asOf)}`;
+  return `/api/v1/historical-context?series_key=${HISTORICAL_CONTEXT_SERIES_KEY}&as_of=${String(asOf)}&insights=1`;
 }
 
 export function parseHistoricalContextResolver(value: unknown): HistoricalContextResolver {
@@ -421,6 +464,7 @@ export function parseHistoricalContextResolver(value: unknown): HistoricalContex
       "completed_day_peak_rank",
       "methodology",
       "observed_extrema",
+      ...("prior_60_day_hour_peaks" in summary ? ["prior_60_day_hour_peaks"] : []),
       "policy",
       "retention",
       "schema",
@@ -615,11 +659,11 @@ export function parseHistoricalContextResolver(value: unknown): HistoricalContex
     (peak["state"] === "available") !== (peakAvailable && excludedPriorCount === 0) ||
     (peak["state"] === "partial") !== (peakAvailable && excludedPriorCount > 0) ||
     peakAvailable !== (peakValue !== null) ||
-    (peakValue !== null && chicagoDate(peakValue.timestamp) !== peakMarketDate) ||
+    (peakValue !== null && chicagoIdentity(peakValue.timestamp).date !== peakMarketDate) ||
     (peakCoverage.first_observed_at !== null &&
-      chicagoDate(peakCoverage.first_observed_at) !== peakMarketDate) ||
+      chicagoIdentity(peakCoverage.first_observed_at).date !== peakMarketDate) ||
     (peakCoverage.last_observed_at !== null &&
-      chicagoDate(peakCoverage.last_observed_at) !== peakMarketDate)
+      chicagoIdentity(peakCoverage.last_observed_at).date !== peakMarketDate)
   )
     throw new Error(code);
   const extremaRaw = object(summary["observed_extrema"], code);
@@ -653,6 +697,15 @@ export function parseHistoricalContextResolver(value: unknown): HistoricalContex
     policy: HISTORICAL_CONTEXT_POLICY,
     state: root["state"] as HistoricalContextResolver["state"],
     summary: {
+      ...("prior_60_day_hour_peaks" in summary
+        ? {
+            prior_60_day_hour_peaks: parseRecentPeaks(
+              summary["prior_60_day_hour_peaks"],
+              selectedDate,
+              selectedHour,
+            ),
+          }
+        : {}),
       schema: 1,
       policy: HISTORICAL_CONTEXT_POLICY,
       methodology: HISTORICAL_CONTEXT_METHODOLOGY,

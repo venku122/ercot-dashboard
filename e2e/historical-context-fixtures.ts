@@ -161,14 +161,28 @@ export function historicalContextFixture(asOf: number) {
   };
 }
 
-export async function installHistoricalContextApi(page: Page, requests: string[]) {
+export async function installHistoricalContextApi(
+  page: Page,
+  requests: string[],
+  insights = false,
+) {
   await page.route("**/api/v1/historical-context?*", async (route) => {
     const url = new URL(route.request().url());
     requests.push(`${url.pathname}?${url.searchParams.toString()}`);
     const asOf = Number(url.searchParams.get("as_of"));
+    const data = historicalContextFixture(asOf);
+    if (insights)
+      Object.assign(data.summary, {
+        prior_60_day_hour_peaks: Array.from({ length: 30 }, (_, i) => ({
+          timestamp: asOf - 300 - (30 - i) * 86400,
+          value: 40000 + i * 1000,
+          observed_count: 12,
+          expected_count: 12,
+        })),
+      });
     await route.fulfill({
       contentType: "application/json",
-      body: JSON.stringify(historicalContextFixture(asOf)),
+      body: JSON.stringify(data),
     });
   });
   await page.route("**/api/v2/historical-context/**", async (route) => {

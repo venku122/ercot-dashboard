@@ -454,7 +454,7 @@ def _latest_completed_hour(as_of: int) -> tuple[date, int, tuple[int, int, int]]
 
 
 def _extrema(conn, start: int | None, end: int, label: str, complete: bool):
-    if start is None:
+    if start is None or start >= end:
         return {"window": label, "state": "unavailable", "start": None, "end": end, "minimum": None, "maximum": None, "coverage": None}
     rows = conn.execute(
         """SELECT expected_count,observed_count,first_observed_ts,last_observed_ts,
@@ -571,7 +571,7 @@ def build_summary(conn: sqlite3.Connection, as_of: int, generation: int, metadat
             "qualified_prior_count": len(rank_rows),
             "excluded_prior_count": 364 - len(rank_rows),
             "observed_prior_summary_count": len(all_rank_rows),
-            "ties": "competition", "peak": None if selected_day is None else {"value": selected_day[0], "timestamp": selected_day[1]},
+            "ties": "competition", "peak": None if not rank_available else {"value": selected_day[0], "timestamp": selected_day[1]},
             "coverage": (
                 {"state": "unavailable", "expected_count": 0, "observed_count": 0,
                  "ratio": 0.0, "first_observed_at": None, "last_observed_at": None}
@@ -591,9 +591,28 @@ def build_summary(conn: sqlite3.Connection, as_of: int, generation: int, metadat
     return summary
 
 
-def resolve_historical_context(conn: sqlite3.Connection, as_of: int):
+def _recent_hour_peaks(conn, selected):
+    # Indexed, completed local dates only. A repeated hour has a single
+    # qualified maximum across both folds. A skipped hour has no row.
+    first = date.fromisoformat(selected["market_date"]) - timedelta(days=60)
+    rows = conn.execute(
+        """SELECT maximum_ts,maximum,observed_count,expected_count
+           FROM historical_demand_hours
+           WHERE local_hour=? AND market_date>=? AND market_date<? AND qualified=1
+           ORDER BY market_date""",
+        (selected["local_hour"], first.isoformat(), selected["market_date"]),
+    )
+    return [
+        {"timestamp": timestamp, "value": value, "observed_count": observed, "expected_count": expected}
+        for timestamp, value, observed, expected in rows
+    ]
+
+
+def resolve_historical_context(conn: sqlite3.Connection, as_of: int, *, insights=False):
     generation, metadata = ensure_materialized(conn)
     summary = build_summary(conn, as_of, generation, metadata)
+    if insights:
+        summary["prior_60_day_hour_peaks"] = _recent_hour_peaks(conn, summary["selected_hour"])
     encoded = _canonical_json(summary)
     content_version = "hc1-" + hashlib.sha256(encoded.encode()).hexdigest()
     conn.execute(

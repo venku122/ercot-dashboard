@@ -1,8 +1,7 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
-import useSWR from "swr";
+import { SettlementPrices, useSettlementPoint } from "./SettlementPrices";
 import { chartDefinitions } from "./chart-config";
 import { chartCoordinator } from "./chart-coordinator";
-import { loadPriceRanking } from "./api";
 import {
   engineeringChartIds,
   headroomChart,
@@ -10,17 +9,12 @@ import {
   marketSeries,
   marketTime,
   precedingObservation,
-  coherentPriceSnapshots,
 } from "./homepage-model";
 import { formatValue } from "./units";
 import type { ChartDefinition, LoadedSeries, TimeState } from "./types";
 import "./overview.css";
 
 const definition = (id: string) => chartDefinitions.find((chart) => chart.id === id)!;
-const pointFromUrl = () => {
-  const params = new URLSearchParams(window.location.search);
-  return params.get("overviewPoint") ?? params.get("marketPoint")?.split("--")[0] ?? "HB_HOUSTON";
-};
 const fuelChart = {
   ...definition("fuel-mix"),
   title: "Generation composition · selected fuels",
@@ -134,7 +128,7 @@ function TimeReadings({
             loaded,
             readingTime,
             Math.max(age, (loaded?.meta.bucket_seconds ?? 0) * 2),
-            unit === "Hz" ? 1 : 300,
+            unit === "Hz" ? 1 : unit === "$/MWh" ? 900 : 300,
           );
           return (
             <div key={key}>
@@ -158,7 +152,7 @@ function TimeReadings({
             loaded,
             readingTime,
             Math.max(age, (loaded?.meta.bucket_seconds ?? 0) * 2),
-            unit === "Hz" ? 1 : 300,
+            unit === "Hz" ? 1 : unit === "$/MWh" ? 900 : 300,
           );
           return (
             <div
@@ -217,173 +211,98 @@ function TimeReadings({
 }
 
 export function OverviewCharts({
+  children,
   renderChart,
   seriesData,
   time,
 }: {
+  children?: ReactNode;
   renderChart: (chart: ChartDefinition, presentation: "overview") => ReactNode;
   seriesData: Map<string, LoadedSeries>;
   time: TimeState;
 }) {
   const [engineering, setEngineering] = useState(false);
-  const [selected, setSelected] = useState(pointFromUrl);
-  useEffect(() => {
-    const restore = () => setSelected(pointFromUrl());
-    window.addEventListener("popstate", restore);
-    return () => window.removeEventListener("popstate", restore);
-  }, []);
-  const selectPoint = (point: string) => {
-    setSelected(point);
-    const url = new URL(window.location.href);
-    url.searchParams.set("overviewPoint", point);
-    window.history.replaceState(null, "", url);
-  };
-  const {
-    data: ranking,
-    error: rankingError,
-    isLoading,
-  } = useSWR("overview-price-ranking", () => loadPriceRanking(), {
-    refreshInterval: time.mode === "live" ? 300_000 : 0,
-    revalidateOnFocus: false,
-  });
-  const coherent = coherentPriceSnapshots(ranking ?? [], Date.now() / 1000);
-  const newest = coherent[0]?.ts ?? 0;
+  const point = useSettlementPoint();
+  const { selected } = point;
   const priceSeries = marketSeries[selected];
-  const pricingChart = useMemo(
-    () => ({
-      ...definition("pricing"),
+  const pricingChart = useMemo(() => {
+    const chart = definition("pricing");
+    return {
+      ...chart,
       title: `${marketNames[selected] ?? selected} · settlement price`,
-      series: definition("pricing").series.filter((series) => series.id === priceSeries),
-    }),
-    [selected, priceSeries],
-  );
+      series: chart.series.filter((series) => series.id === priceSeries),
+      ...(chart.interpretation && priceSeries
+        ? { interpretation: { ...chart.interpretation, subjectSeriesId: priceSeries } }
+        : {}),
+    };
+  }, [selected, priceSeries]);
   return (
     <section className="homepage-workspace" aria-label="Grid charts">
       <TimeReadings seriesData={seriesData} time={time} selected={selected} />
-      <details open className="overview-group">
-        <summary>
-          Grid conditions <small>Core feeds · 1–5 min</small>
-        </summary>
-        <div className="homepage-chart-grid">
-          <div className="homepage-wide">{renderChart(supplyChart, "overview")}</div>
-          <div className="homepage-narrow">{renderChart(headroomChart, "overview")}</div>
-          <div className="homepage-wide homepage-frequency">
-            {renderChart(definition("frequency"), "overview")}
-          </div>
-          <div className="homepage-narrow homepage-generation">
-            {renderChart(fuelChart, "overview")}
-          </div>
-        </div>
-      </details>
-      <details open className="overview-group">
-        <summary>
-          Wholesale electricity prices <small>15 min</small>
-        </summary>
-        <div className="homepage-chart-grid">
-          <div className="homepage-wide">
-            {priceSeries ? (
-              renderChart(pricingChart, "overview")
-            ) : (
-              <section className="homepage-ranking">
-                <h3>{selected} history</h3>
-                <p>
-                  No configured historical series for this price point. Select Houston, North, or
-                  West to view their histories.
-                </p>
-              </section>
-            )}
-          </div>
-          <section
-            className="homepage-narrow homepage-ranking"
-            aria-label="Settlement price ranking"
+      {children ?? (
+        <>
+          <details open className="overview-group">
+            <summary>
+              Grid conditions <small>Core feeds · 1–5 min</small>
+            </summary>
+            <div className="homepage-chart-grid">
+              <div className="homepage-wide">{renderChart(supplyChart, "overview")}</div>
+              <div className="homepage-narrow">{renderChart(headroomChart, "overview")}</div>
+              <div className="homepage-wide homepage-frequency">
+                {renderChart(definition("frequency"), "overview")}
+              </div>
+              <div className="homepage-narrow homepage-generation">
+                {renderChart(fuelChart, "overview")}
+              </div>
+            </div>
+          </details>
+          <details open className="overview-group">
+            <summary>
+              Wholesale electricity prices <small>15 min</small>
+            </summary>
+            <div className="homepage-chart-grid">
+              <div className="homepage-wide">
+                {priceSeries ? (
+                  renderChart(pricingChart, "overview")
+                ) : (
+                  <section className="homepage-ranking">
+                    <h3>{selected} history</h3>
+                    <p>
+                      No configured historical series for this price point. Select Houston, North,
+                      or West to view their histories.
+                    </p>
+                  </section>
+                )}
+              </div>
+              <SettlementPrices point={point} />
+            </div>
+          </details>
+          <details open className="overview-group">
+            <summary>
+              Energy storage <small>5 min</small>
+            </summary>
+            {renderChart(storageChart, "overview")}
+          </details>
+          <TimeReadings seriesData={seriesData} time={time} selected={selected} evidence />
+          <details
+            className="homepage-engineering"
+            onToggle={(event) => setEngineering(event.currentTarget.open)}
           >
-            <h3>Settlement price snapshots</h3>
-            <p>
-              Prices in $/MWh. New readings use interval end. Older snapshots use collection time.
-            </p>
-            <label className="homepage-price-select">
-              History point
-              <select value={selected} onChange={(event) => selectPoint(event.target.value)}>
-                {Object.entries(marketNames).map(([id, name]) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-                {!marketNames[selected] ? (
-                  <option value={selected}>{selected} · history unavailable</option>
-                ) : null}
-              </select>
-            </label>
-            {coherent.length && !coherent.some((row) => row.tag === `ercot_region:${selected}`) ? (
-              <small>Selected point is outside this returned ranking subset.</small>
+            <summary>Engineering details · reserves, DC ties, time error &amp; inertia</summary>
+            {engineering ? (
+              <div className="homepage-chart-grid">
+                {chartDefinitions
+                  .filter((chart) => engineeringChartIds.has(chart.id))
+                  .map((chart) => (
+                    <div className="homepage-half" key={chart.id}>
+                      {renderChart(chart, "overview")}
+                    </div>
+                  ))}
+              </div>
             ) : null}
-            {coherent.length ? (
-              <>
-                <small>
-                  {marketTime(newest)}
-                  {Date.now() / 1000 - newest > 1800 ? " · stale" : ""}. {coherent.length} of{" "}
-                  {(ranking ?? []).length} returned points share this timestamp.
-                </small>
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Price point</th>
-                      <th>$/MWh</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {coherent.map((row) => {
-                      const point = row.tag.replace(/^ercot_region:/, "");
-                      return (
-                        <tr key={point} aria-selected={selected === point}>
-                          <td>
-                            <button onClick={() => selectPoint(point)}>
-                              {marketNames[point] ?? point}
-                            </button>
-                          </td>
-                          <td>{row.value.toFixed(2)}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </>
-            ) : (
-              <p role="status">
-                {isLoading
-                  ? "Loading price points…"
-                  : rankingError
-                    ? "Price ranking unavailable. Historical series remain independent."
-                    : "No settlement prices reported."}
-              </p>
-            )}
-          </section>
-        </div>
-      </details>
-      <details open className="overview-group">
-        <summary>
-          Energy storage <small>5 min</small>
-        </summary>
-        {renderChart(storageChart, "overview")}
-      </details>
-      <TimeReadings seriesData={seriesData} time={time} selected={selected} evidence />
-      <details
-        className="homepage-engineering"
-        onToggle={(event) => setEngineering(event.currentTarget.open)}
-      >
-        <summary>Engineering details · reserves, DC ties, time error &amp; inertia</summary>
-        {engineering ? (
-          <div className="homepage-chart-grid">
-            {chartDefinitions
-              .filter((chart) => engineeringChartIds.has(chart.id))
-              .map((chart) => (
-                <div className="homepage-half" key={chart.id}>
-                  {renderChart(chart, "overview")}
-                </div>
-              ))}
-          </div>
-        ) : null}
-      </details>
+          </details>
+        </>
+      )}
     </section>
   );
 }

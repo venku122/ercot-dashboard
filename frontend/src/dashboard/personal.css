@@ -1,0 +1,121 @@
+.personal,
+.personal section,
+.personal .layout-editor,
+.personal label,
+.personal ol {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.personal section {
+  padding-block: 12px;
+  border-top: 1px solid var(--border);
+}
+.personal :is(h3, p, ol) {
+  margin: 0;
+  padding: 0;
+}
+.personal p {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.personal :where(input:not([type="checkbox"]), select, button, summary),
+.personal-entry,
+.personal-actions button {
+  min-height: 44px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 9px;
+  border: 1px solid var(--border);
+  background: rgba(125, 150, 170, 0.1);
+  color: inherit;
+  border-radius: 8px;
+  font-size: 16px;
+}
+.personal option {
+  background: Canvas;
+  color: CanvasText;
+}
+.personal summary,
+.personal button,
+.personal-actions button,
+.personal-entry {
+  cursor: pointer;
+}
+.personal li,
+.personal-actions,
+.watch-strip,
+.personal label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+.personal li span,
+.personal-actions strong {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.personal li button {
+  min-width: 44px;
+}
+.personal button:disabled {
+  opacity: 0.42;
+}
+.personal input[type="checkbox"] {
+  height: 20px;
+  width: 20px;
+  accent-color: #0d9488;
+  flex-shrink: 0;
+}
+.personal button.apply {
+  background: #0f766e;
+  color: white;
+  font-weight: 600;
+}
+.personal-actions,
+.watch-strip {
+  flex-wrap: wrap;
+  margin-block: 10px;
+}
+.personal-entry {
+  width: 100%;
+  margin-bottom: 12px;
+}
+.watch-strip {
+  padding: 10px 14px;
+  border: 1px solid #d97706;
+  border-radius: 8px;
+  background: #f59e0b16;
+  font-size: 14px;
+}
+
+.personal .layout-editor {
+  padding-top: 10px;
+}
+.personal section:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.personal select {
+  appearance: none;
+  width: 100%;
+  height: 44px;
+  padding-right: 32px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    calc(100% - 16px) 50%,
+    calc(100% - 11px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+.personal :is(h3, summary) {
+  font-weight: 600;
+}
+.personal :is(input, button, select, summary):focus-visible,
+.personal-entry:focus-visible {
+  outline: 2px solid #14b8a6;
+  outline-offset: 2px;
+}

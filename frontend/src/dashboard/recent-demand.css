@@ -1,0 +1,120 @@
+.recent-demand {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  --marker: var(--teal);
+}
+.recent-demand:is([data-anomaly="high"], [data-anomaly="low"]) {
+  --marker: var(--caution);
+}
+.recent-demand h3,
+.recent-demand p {
+  margin: 0;
+}
+.recent-demand h3 {
+  font-size: 1rem;
+}
+.recent-demand-heading,
+.recent-demand-changes {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.recent-demand-heading {
+  justify-content: space-between;
+}
+.recent-demand-heading > strong {
+  color: var(--marker);
+}
+.recent-demand-heading span,
+.recent-demand-range,
+.recent-demand-changes,
+.recent-demand details p {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.recent-demand-band {
+  position: relative;
+  margin: 5px 9px;
+  height: 10px;
+  background: var(--border);
+  border-radius: 8px;
+}
+.recent-demand-band div {
+  position: absolute;
+  inset-block: 0;
+  background: color-mix(in srgb, var(--teal) 42%, transparent);
+  border-radius: 8px;
+}
+.recent-demand-band i,
+.recent-demand-band b {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--ink);
+  width: 2px;
+  height: 20px;
+}
+.recent-demand-band b {
+  height: 17px;
+  width: 17px;
+  background: var(--marker);
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+}
+.recent-demand-range {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.recent-demand-range > div:first-child {
+  text-align: left;
+}
+.recent-demand-range > div:last-child {
+  text-align: right;
+}
+.recent-demand-range strong {
+  display: block;
+  color: var(--ink);
+  margin: 2px auto;
+  font-size: 0.95rem;
+}
+.recent-demand-changes {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.recent-demand-changes strong {
+  color: var(--ink);
+}
+.recent-demand details summary {
+  cursor: pointer;
+  min-height: 44px;
+  align-content: center;
+  font-size: 0.9rem;
+}
+.recent-demand details p + p {
+  margin-top: 8px;
+}
+@media (max-width: 500px) {
+  .recent-demand {
+    padding: 10px;
+    gap: 9px;
+  }
+  .recent-demand-range {
+    font-size: 0.76rem;
+    grid-template-columns: 1fr 1fr;
+  }
+  .recent-demand-range > div:nth-child(2) {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  .recent-demand-range strong {
+    font-size: 0.85rem;
+  }
+}

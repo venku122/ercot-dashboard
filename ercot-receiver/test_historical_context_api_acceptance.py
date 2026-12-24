@@ -100,6 +100,32 @@ class HistoricalContextApiAcceptanceTests(unittest.TestCase):
     def resolver_path(self):
         return f"/api/v1/historical-context?series_key={hc.SERIES_KEY}&as_of={self.as_of}"
 
+    def test_insights_are_opt_in_versioned_and_cached_separately(self):
+        self.ingest()
+        base = self.resolver_path()
+        rich = base + "&insights=1"
+        initial, _, _ = self.invoke("GET", base)
+        self.assertNotIn("prior_60_day_hour_peaks", initial["summary"])
+        empty, _, _ = self.invoke("GET", rich)
+        self.assertEqual([], empty["summary"]["prior_60_day_hour_peaks"])
+        self.assertNotEqual(initial["resource"], empty["resource"])
+        self.assertEqual("HIT", self.invoke("GET", rich)[1]["X-ERCOT-Cache"])
+        self.assertEqual("HIT", self.invoke("GET", base)[1]["X-ERCOT-Cache"])
+        for suffix in ("&insights=0", "&insights=", "&insights=1&insights=1"):
+            self.invoke("GET", base + suffix, status=400)
+
+        payload = self.demand_payload()
+        for point in payload[0]["points"]:
+            point["timestamp"] -= 86400
+            point["dedupe_key"] = f"prior:{point['timestamp']}"
+        self.ingest(payload)
+        populated, headers, _ = self.invoke("GET", rich)
+        self.assertEqual("MISS", headers["X-ERCOT-Cache"])
+        self.assertNotEqual(empty["resource"], populated["resource"])
+        self.assertEqual(1, len(populated["summary"]["prior_60_day_hour_peaks"]))
+        for result in (initial, empty, populated):
+            self.assertEqual(result["summary"], self.invoke("GET", result["resource"]["url"])[0])
+
     def test_resolver_resource_etag_and_time_advance_stability(self):
         self.ingest()
         resolver, headers, _raw = self.invoke("GET", self.resolver_path())

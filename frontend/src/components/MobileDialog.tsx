@@ -12,6 +12,7 @@ type Props = {
 };
 
 const focusableSelector = [
+  "summary",
   "a[href]",
   "button:not([disabled])",
   "input:not([disabled])",
@@ -85,7 +86,7 @@ export function MobileDialog({
           if (event.key !== "Tab") return;
           const focusable = [
             ...(surfaceRef.current?.querySelectorAll<HTMLElement>(focusableSelector) ?? []),
-          ];
+          ].filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0);
           const first = focusable.at(0);
           const last = focusable.at(-1);
           if (!first || !last) return;

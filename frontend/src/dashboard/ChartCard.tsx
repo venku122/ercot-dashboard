@@ -1,3 +1,5 @@
+import { ChartReadout } from "./ChartReadout";
+import { plotTimestamp, stepObservation } from "./chart-cursor";
 import { ChartShare } from "./ChartShare";
 import { supplyReady } from "./performance";
 import type { ChartMarker } from "./operations-timeline";
@@ -196,8 +198,11 @@ export function ChartCard({
   const [tableOpen, setTableOpen] = useState(false);
   const accessibleDataRef = useRef<HTMLDetailsElement>(null);
   const inspectTriggerRef = useRef<HTMLButtonElement>(null);
-  const cursorTimestamp = useRef<number | null>(null);
-  const pointerDown = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const at = chartCoordinator.snapshot().timestamp;
+    if (at !== null && (at < time.start || at > time.end)) chartCoordinator.clearPin();
+  }, [time.start, time.end]);
   const cursorActive = useRef(false);
   const interactionPolicy = useMemo(
     () => chartInteractionPolicy({ inspect, mobile }),
@@ -228,7 +233,7 @@ export function ChartCard({
     const instance = chartRef.current;
     if (visible && instance) {
       const snapshot = chartCoordinator.snapshot();
-      cursorTimestamp.current = snapshot.timestamp;
+
       cursorByChart.set(instance, snapshot.timestamp);
       pinnedByChart.set(instance, snapshot.pinned);
       setPinned(snapshot.pinned);
@@ -362,24 +367,37 @@ export function ChartCard({
       line.style.height = `${area.height}px`;
       line.style.background = isPinned ? "#d97706" : light ? "#475569" : "#cbd5e1";
     };
+    let candidate: PointerEvent | null = null;
     const handlePointerDown = (event: PointerEvent) => {
-      if (!dynamic.current.interactionPolicy.cursorPin) return;
-      pointerDown.current = { x: event.clientX, y: event.clientY };
+      candidate =
+        dynamic.current.interactionPolicy.cursorPin && event.isPrimary && event.button === 0
+          ? event
+          : null;
+    };
+    const handlePointerMove = (event: PointerEvent) => {
+      if (
+        candidate &&
+        (event.pointerId !== candidate.pointerId ||
+          Math.hypot(event.clientX - candidate.clientX, event.clientY - candidate.clientY) > 5)
+      )
+        candidate = null;
+    };
+    const cancelTap = () => {
+      candidate = null;
     };
     const handlePointerUp = (event: PointerEvent) => {
-      if (!dynamic.current.interactionPolicy.cursorPin) return;
-      const start = pointerDown.current;
-      pointerDown.current = null;
-      if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) return;
+      handlePointerMove(event);
+      if (!candidate) return;
+      cancelTap();
       const instance = chartRef.current;
-      if (!instance) return;
-      const bounds = canvas.getBoundingClientRect();
-      const timestamp = instance.scales["x"].getValueForPixel(event.clientX - bounds.left);
-      if (typeof timestamp !== "number") return;
-      cursorTimestamp.current = timestamp / 1000;
-      chartCoordinator.togglePin(cursorTimestamp.current);
+      if (!instance || !dynamic.current.interactionPolicy.cursorPin) return;
+      const timestamp = plotTimestamp(event, canvas.getBoundingClientRect(), instance);
+      if (timestamp !== null) chartCoordinator.togglePin(timestamp, chart.id);
     };
     canvas.addEventListener("pointerdown", handlePointerDown, true);
+    canvas.addEventListener("pointermove", handlePointerMove, true);
+    canvas.addEventListener("pointercancel", cancelTap, true);
+    canvas.addEventListener("pointerleave", cancelTap, true);
     canvas.addEventListener("pointerup", handlePointerUp, true);
     const overlayPlugin: Plugin<"line"> = {
       id: `ercot-overlay-${chart.id}`,
@@ -492,19 +510,9 @@ export function ChartCard({
         interaction: { intersect: false, mode: "nearest", axis: "x" },
         plugins: {
           legend: { display: false },
-          tooltip: {
-            enabled: true,
-            callbacks: {
-              title: (items) =>
-                items.length && items[0].parsed.x !== null
-                  ? marketTime(items[0].parsed.x / 1000)
-                  : "",
-              label(context) {
-                const value = context.parsed.y;
-                return `${context.dataset.label ?? "Series"}: ${formatValue(value, chart.unit)}`;
-              },
-            },
-          },
+          // Chart.js nearest can cross gaps or choose a future observation.
+          // ChartReadout and all legends use the same preceding observation.
+          tooltip: { enabled: false },
           decimation: {
             enabled: false,
             algorithm: chart.spikeCritical ? "min-max" : "lttb",
@@ -632,13 +640,13 @@ export function ChartCard({
     if (chart.id === "supply-demand" && canvas.dataset["chartReady"] === "true")
       supplyReady(time.rangeSeconds);
     const initialCursor = chartCoordinator.snapshot();
-    cursorTimestamp.current = initialCursor.timestamp;
+
     cursorByChart.set(instance, initialCursor.timestamp);
     pinnedByChart.set(instance, initialCursor.pinned);
     setPinned(initialCursor.pinned);
     const unsubscribe = chartCoordinator.subscribe((timestamp, isPinned) => {
       if (!cursorActive.current) return;
-      cursorTimestamp.current = timestamp;
+
       cursorByChart.set(instance, timestamp);
       pinnedByChart.set(instance, isPinned);
       setPinned(isPinned);
@@ -648,6 +656,9 @@ export function ChartCard({
     return () => {
       unsubscribe();
       canvas.removeEventListener("pointerdown", handlePointerDown, true);
+      canvas.removeEventListener("pointermove", handlePointerMove, true);
+      canvas.removeEventListener("pointercancel", cancelTap, true);
+      canvas.removeEventListener("pointerleave", cancelTap, true);
       canvas.removeEventListener("pointerup", handlePointerUp, true);
       cursorByChart.delete(instance);
       pinnedByChart.delete(instance);
@@ -667,7 +678,7 @@ export function ChartCard({
       inspect || presentation !== "overview"
         ? ["mousemove", "mouseout", "click", "touchstart", "touchmove"]
         : ["mousemove", "mouseout"];
-    if (instance.options.plugins?.tooltip) instance.options.plugins.tooltip.enabled = true;
+
     zoomOptions.pan = {
       ...zoomOptions.pan,
       enabled: interactionPolicy.pan,
@@ -775,19 +786,16 @@ export function ChartCard({
         (candidate) =>
           candidate.id === series.id || hiddenSeries.has(seriesKey(chart.id, candidate.id)),
       );
-    const legendValue =
-      presentation === "overview" ? (
-        <CursorLegendValue
-          loaded={loaded}
-          latest={stats.latest}
-          unit={chart.unit}
-          visible={visible}
-          cadence={seriesCadence(chart.id, series.id)}
-          maxAge={seriesGapSeconds(chart.id, series, loaded)}
-        />
-      ) : (
-        <span className="legend-latest">{formatValue(stats.latest, chart.unit)}</span>
-      );
+    const legendValue = (
+      <CursorLegendValue
+        loaded={loaded}
+        latest={stats.latest}
+        unit={chart.unit}
+        visible={visible}
+        cadence={seriesCadence(chart.id, series.id)}
+        maxAge={seriesGapSeconds(chart.id, series, loaded)}
+      />
+    );
     const toggle = (
       <button
         key={key}
@@ -1058,46 +1066,63 @@ export function ChartCard({
           className="chart-canvas-wrap"
           data-lifecycle-state={lifecycleState}
           onKeyDown={(event) => {
-            if (event.key === "Escape") chartCoordinator.clearPin();
-            if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            const key = event.key;
+            const snapshot = chartCoordinator.detail();
+            if (key === "Escape" && snapshot.timestamp !== null) {
+              event.stopPropagation();
               event.preventDefault();
-              const current = chartCoordinator.snapshot().timestamp ?? time.end;
-              const next = Math.max(
-                time.start,
-                Math.min(
-                  time.end,
-                  current +
-                    (event.key === "ArrowLeft" ? -1 : 1) * (chart.id === "frequency" ? 1 : 300),
-                ),
-              );
-              if (chartCoordinator.snapshot().pinned) chartCoordinator.clearPin();
-              cursorTimestamp.current = next;
-              chartCoordinator.publish(next);
+              chartCoordinator.clearPin();
+              return;
             }
-            if (event.key === "Enter" || event.key === " ") {
+            if (key === "ArrowLeft" || key === "ArrowRight" || key === "Home" || key === "End") {
               event.preventDefault();
-              chartCoordinator.togglePin(cursorTimestamp.current ?? time.end);
+              const points = visibleSeries.flatMap((series) => {
+                const id = seriesKey(chart.id, series.id);
+                const loaded = seriesData.get(id);
+                if (!loaded || hiddenSeries.has(id)) return [];
+                return compare === "none" ? [loaded.points] : [loaded.points, loaded.compare];
+              });
+              const next = stepObservation(points, time.start, time.end, snapshot.timestamp, key);
+              if (next !== null) chartCoordinator.step(next, chart.id);
+            }
+            if (key === "Enter" || key === " ") {
+              event.preventDefault();
+              if (!event.repeat)
+                chartCoordinator.togglePin(snapshot.timestamp ?? time.end, chart.id, true);
             }
           }}
-          onMouseLeave={() => chartCoordinator.publish(null)}
+          onBlur={() => {
+            if (chartCoordinator.detail().keyboard) chartCoordinator.publish(null, chart.id);
+          }}
+          onMouseLeave={() => {
+            if (!chartCoordinator.detail().keyboard) chartCoordinator.publish(null, chart.id);
+          }}
           onPointerMove={(event) => {
             // A narrow viewport may still have a mouse; keep touch gestures scroll-only.
             if (event.pointerType !== "mouse" && event.pointerType !== "pen") return;
             const instance = chartRef.current;
             if (!instance) return;
-            const bounds = event.currentTarget.getBoundingClientRect();
-            const pixel = event.clientX - bounds.left;
-            const timestamp = instance.scales["x"].getValueForPixel(pixel);
-            if (typeof timestamp === "number") {
-              cursorTimestamp.current = timestamp / 1000;
-              chartCoordinator.publish(timestamp / 1000);
-            }
+            chartCoordinator.publish(
+              event.buttons === 0
+                ? plotTimestamp(event, instance.canvas.getBoundingClientRect(), instance)
+                : null,
+              chart.id,
+            );
           }}
           role="presentation"
         >
           {presentation === "overview" ? (
             <div aria-hidden="true" className="homepage-shared-cursor" ref={cursorLineRef} />
           ) : null}
+          {visible && (
+            <ChartReadout
+              chart={chart}
+              compare={compare}
+              hiddenSeries={hiddenSeries}
+              seriesData={seriesData}
+              time={time}
+            />
+          )}
           {loading && hasData ? (
             <span className="chart-refresh-status status-chip status-partial" role="status">
               Updating selected range…
@@ -1111,7 +1136,7 @@ export function ChartCard({
           {stale ? <div className="chart-overlay chart-stale">Showing stale data</div> : null}
           <canvas
             tabIndex={0}
-            aria-label={`${chart.title}. ${allPoints.length} observations. ${interpretationDescription} Arrow keys move the shared cursor. Enter pins; Escape clears. Use the legend or CSV menu for exact values.`}
+            aria-label={`${chart.title}. ${allPoints.length} observations. ${interpretationDescription} Left and right move between readings. Home and End jump to the first and last. Enter pins. Escape clears. Use the legend or CSV menu for exact values.`}
             ref={canvasRef}
             role="img"
           />

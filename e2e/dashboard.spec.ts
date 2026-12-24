@@ -1318,3 +1318,8 @@ test("chart sharing previews link and image actions", async ({ page }) => {
   await panel.getByRole("button", { name: "Close share chart" }).click();
   await expect(trigger).toBeFocused();
 });
+
+import { verifyLayout } from "./layout-flow";
+test("favorite chart order and opt-in alert settings survive reload @responsive @mobile-core", async ({
+  page,
+}) => verifyLayout(page));

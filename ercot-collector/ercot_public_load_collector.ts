@@ -2,22 +2,23 @@ import { payloadHash } from "./_lib.ts";
 import { fixedInterval } from "./deps.ts";
 import {
   ErcotApiClient,
-  publicReportArtifactLinks,
+  ErcotApiError,
   type ErcotCredentials,
   type ErcotPublicInventory,
   type ErcotQuery,
+  publicReportArtifactLinks,
 } from "./ercot_api.ts";
 import {
   buildForecastPublicationPayload,
+  type CompletePublicLoadRows,
   ERCOT_PUBLIC_LOAD_SOURCES,
   ercotMarketHourEndingTargetTs,
-  ercotPublicLoadSchemaFingerprint,
-  parseErcotPublicLoadPage,
-  requireCompleteErcotPublicLoadPages,
-  type CompletePublicLoadRows,
   type ErcotPublicLoadProductId,
+  ercotPublicLoadSchemaFingerprint,
   type ForecastPublicationPayload,
   type ParsedPublicLoadPage,
+  parseErcotPublicLoadPage,
+  requireCompleteErcotPublicLoadPages,
 } from "./ercot_public_load_sources.ts";
 
 type JsonObject = Record<string, unknown>;
@@ -48,6 +49,8 @@ export type ForecastReceiver = {
 
 export type ForecastCollectorOptions = {
   intervalSeconds?: number;
+  sleep?: (delayMs: number) => Promise<void>;
+  retryClient?: () => ForecastPublicClient;
   maximumLookbackSeconds?: number;
   maximumPages?: number;
   maximumPublications?: number;
@@ -220,7 +223,11 @@ function publicationGroups(complete: CompletePublicLoadRows): CompletePublicLoad
 }
 
 export class ForecastPublicationCollector {
-  readonly #client: ForecastPublicClient;
+  readonly #sleep: (delayMs: number) => Promise<void>;
+  #inventoryCache?: { value: ErcotPublicInventory; acquired: number };
+  #inventoryStatus: JsonObject = {};
+  #client: ForecastPublicClient;
+  readonly #retryClient: ForecastCollectorOptions["retryClient"];
   readonly #receiver: ForecastReceiver;
   readonly #now: () => number;
   readonly #intervalSeconds: number;
@@ -239,6 +246,8 @@ export class ForecastPublicationCollector {
     options: ForecastCollectorOptions = {},
   ) {
     this.#client = client;
+    this.#retryClient = options.retryClient;
+    this.#sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.#receiver = receiver;
     this.#now = options.now ?? (() => Math.floor(Date.now() / 1_000));
     this.#intervalSeconds = options.intervalSeconds ?? 3_600;
@@ -348,7 +357,7 @@ export class ForecastPublicationCollector {
               overlap_seconds: this.#overlapSeconds,
             },
           }),
-      ...(attempt.diagnostics === undefined ? {} : { diagnostics: attempt.diagnostics }),
+      diagnostics: { ...attempt.diagnostics, ...this.#inventoryStatus },
       ...(attempt.error === undefined ? {} : { error: attempt.error }),
       ...(attempt.payloadHash === undefined ? {} : { payload_hash: attempt.payloadHash }),
       ...(attempt.sourceTimestamp === undefined
@@ -451,19 +460,79 @@ export class ForecastPublicationCollector {
     this.#checkpointEnds.set(config.productId, attemptedAt);
   }
 
+  // The API client handles short HTTP retries. Space out a second round to
+  // escape synchronized hourly jobs, keeping the previous checkpoint intact.
+  async #inventory(): Promise<ErcotPublicInventory | null> {
+    const delays = [15_000, 60_000];
+    let firstError: string | undefined;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        if (attempt && this.#retryClient) this.#client = this.#retryClient();
+        const value = await this.#client.publicReports();
+        // A new response supersedes the old allowlist even if a product was
+        // withdrawn. A partial catalog can still serve the other products.
+        this.#inventoryCache = undefined;
+        try {
+          for (const config of PRODUCTS) advertisedReport(value, config.productId);
+          this.#inventoryCache = { value, acquired: this.#now() };
+        } catch {
+          // Per-product validation below reports the missing artifact.
+        }
+        this.#inventoryStatus = {
+          inventory_attempts: attempt + 1,
+          inventory_source: "live",
+          ...(firstError ? { inventory_first_error: firstError } : {}),
+        };
+        return value;
+      } catch (error) {
+        const api = error instanceof ErcotApiError ? error : null;
+        const code =
+          api && /^ercot_[a-z0-9_]+$/.test(api.code) ? api.code : "ercot_forecast_inventory_failed";
+        firstError ??= code;
+        this.#inventoryStatus = {
+          inventory_first_error: firstError,
+          inventory_attempts: attempt + 1,
+          inventory_error: code,
+          ...(api?.status ? { inventory_http_status: api.status } : {}),
+        };
+        // Never use stale permissions on auth errors or invalid schema.
+        if (!api?.retryable || code.startsWith("ercot_auth")) {
+          this.#inventoryCache = undefined;
+          if (!api?.retryable) return null;
+        }
+        const delay = delays[attempt];
+        if (delay !== undefined) {
+          await this.#sleep(Math.max(delay, Math.min(120_000, api.retryAfterMs ?? 0)));
+          continue;
+        }
+        const cache = this.#inventoryCache;
+        if (cache) {
+          const age = this.#now() - cache.acquired;
+          if (age >= 0 && age <= 6 * 3600) {
+            this.#inventoryStatus = {
+              ...this.#inventoryStatus,
+              inventory_source: "cached",
+              inventory_age_seconds: age,
+            };
+            return cache.value;
+          }
+        }
+        return null;
+      }
+    }
+  }
+
   async collectOnce(): Promise<ForecastCycleResult> {
     await this.#loadCheckpoints();
+    const inventory = await this.#inventory();
     const attemptedAt = this.#now();
-    let inventory: ErcotPublicInventory;
-    try {
-      inventory = await this.#client.publicReports();
-    } catch {
+    if (!inventory) {
       const failed = PRODUCTS.map((config) => config.productId);
       for (const config of PRODUCTS) {
         try {
           await this.#health(
             config,
-            { error: "ercot_forecast_inventory_failed", rowCount: 0, success: false },
+            { error: String(this.#inventoryStatus.inventory_error), rowCount: 0, success: false },
             attemptedAt,
           );
         } catch {
@@ -644,15 +713,18 @@ export async function startForecastPublications(): Promise<never> {
     console.log("forecast_publications", runtime.reason);
     return await never();
   }
-  const client = new ErcotApiClient({
-    credentials: runtime.credentials,
-    requestsPerMinute: 30,
-  });
+  const createClient = () =>
+    new ErcotApiClient({
+      credentials: runtime.credentials,
+      requestsPerMinute: 30,
+    });
   const collector = new ForecastPublicationCollector(
-    client,
+    createClient(),
     new HttpForecastReceiver(runtime.endpoint, runtime.metricsApiKey),
-    { maximumLookbackSeconds: 27 * 3600 },
+    { maximumLookbackSeconds: 27 * 3600, retryClient: createClient },
   );
+  // Decouple catalog authentication from the startup and hourly ingest burst.
+  await new Promise((resolve) => setTimeout(resolve, 45_000));
   for await (const _dutyCycle of fixedInterval(3_600_000)) {
     const result = await collector.collectOnce();
     console.log(

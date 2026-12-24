@@ -1,0 +1,88 @@
+.chart-readout {
+  position: absolute;
+  top: 5px;
+  z-index: 3;
+  pointer-events: none;
+  width: max-content;
+  max-width: calc(100% - 12px);
+  border: 1px solid #435775;
+  background: rgb(10 20 36 / 96%);
+  color: #f0f6ff;
+  border-radius: 9px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 22%);
+  padding: 7px 9px;
+  font:
+    500 12px/1.35 system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.chart-readout[data-side="left"] {
+  left: 6px;
+}
+.chart-readout[data-side="right"] {
+  right: 6px;
+}
+.chart-readout table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 4px 0;
+}
+.chart-readout th,
+.chart-readout td {
+  font-size: inherit;
+  line-height: inherit;
+  text-align: right;
+  white-space: normal;
+  background: none;
+  border: 0;
+  padding: 2px 0 2px 8px;
+}
+.chart-readout th:first-child {
+  text-align: left;
+  padding-left: 0;
+}
+.chart-readout thead th,
+.chart-readout small {
+  font-size: 11px;
+  font-weight: 500;
+  color: #b4c7df;
+}
+.chart-readout small {
+  display: block;
+}
+.chart-readout th i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 5px;
+}
+.chart-readout td {
+  font-weight: 600;
+}
+.chart-canvas-wrap canvas:focus-visible {
+  outline: 2px solid #14b8a6;
+  outline-offset: 2px;
+}
+
+@media (max-width: 500px) {
+  .chart-readout {
+    padding: 6px 7px;
+    font-size: 11px;
+    line-height: 1.2;
+  }
+  .chart-readout th,
+  .chart-readout td {
+    padding: 2px 0 2px 4px;
+  }
+  .chart-readout tbody th {
+    font-weight: 500;
+  }
+  .chart-readout thead th,
+  .chart-readout small {
+    font-size: 10px;
+  }
+  .chart-readout tr th:nth-child(3) {
+    max-width: 70px;
+  }
+}

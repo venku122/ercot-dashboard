@@ -82,7 +82,23 @@ type SeriesQuery = {
 
 export type LatestQuery = { id: string; metric: string; tags?: readonly string[] };
 export type LatestResult = { point: { tags: string[]; ts: number; value: number } | null };
-export type RankingRow = { tag: string; ts: number; value: number };
+export type RankingRow = {
+  tag: string;
+  ts: number;
+  value: number;
+  revision?: number;
+  published_at?: number | null;
+  retrieved_at?: number;
+  payload_hash?: string;
+};
+export type PriceRanking = {
+  rows: RankingRow[];
+  product?: string;
+  basis?: string;
+  interval_end?: number | null;
+  interval_start?: number | null;
+  expected?: number;
+};
 export type TrendBaseline = Point | null;
 
 type SeriesResult = {
@@ -1004,18 +1020,14 @@ export async function loadDerivedContext(
   );
 }
 
-export async function loadPriceRanking(signal?: AbortSignal): Promise<RankingRow[]> {
+export async function loadPriceRanking(signal?: AbortSignal): Promise<PriceRanking> {
   const params = new URLSearchParams({
     metric: "ercot.pricing",
     tag_prefix: "ercot_region:",
-    limit: "12",
+    limit: "15",
+    basis: "interval_end",
   });
-  const response = await fetchJson<{ rows: RankingRow[] }>(
-    `/api/v1/ranking?${params.toString()}`,
-    { method: "GET" },
-    signal,
-  );
-  return response.rows;
+  return fetchJson<PriceRanking>(`/api/v1/ranking?${params.toString()}`, { method: "GET" }, signal);
 }
 
 export async function loadSourceHealth(signal?: AbortSignal): Promise<SourceHealth[]> {

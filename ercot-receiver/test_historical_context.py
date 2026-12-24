@@ -53,6 +53,40 @@ class HistoricalContextTests(unittest.TestCase):
         start, end = hc._date_bounds(day)
         return [(timestamp, value + (timestamp - start) / 300) for timestamp in range(start, end, 300)]
 
+    def test_insights_use_sixty_prior_dates_and_one_qualified_peak_per_local_hour(self):
+        day = date(2026, 11, 3)
+        points = self.hour_points(day, 1, 100.0)
+        points += self.hour_points(day - timedelta(days=1), 1, 99.0)[:9]
+        points += self.hour_points(day - timedelta(days=2), 1, 75.0)
+        points += self.hour_points(day - timedelta(days=3), 2, 200.0)
+        points += self.hour_points(day - timedelta(days=60), 1, 50.0)[:10]
+        points += self.hour_points(day - timedelta(days=61), 1, 500.0)
+        points += self.hour_points(day + timedelta(days=1), 1, 900.0)
+        self.insert_points(points)
+        as_of = hc._hour_bounds(day, 1)[1]
+        result = hc.resolve_historical_context(self.conn, as_of, insights=True)
+        peers = result["summary"]["prior_60_day_hour_peaks"]
+        self.assertEqual([59.0, 86.0], [item["value"] for item in peers])
+        self.assertEqual([10, 24], [item["observed_count"] for item in peers])
+        self.assertEqual([12, 24], [item["expected_count"] for item in peers])
+
+    def test_first_day_and_sparse_prior_days_keep_the_resolver_contract(self):
+        day = date(2026, 11, 3)
+        self.insert_points(self.hour_points(day, 1, 100.0))
+        as_of = hc._hour_bounds(day, 1)[1]
+        first = hc.resolve_historical_context(self.conn, as_of, insights=True)["summary"]
+        window = first["observed_extrema"]["since_collection"]
+        self.assertIsNone(window["start"])
+        self.assertIsNone(window["coverage"])
+        self.assertEqual("unavailable", window["state"])
+        self.insert_points(self.hour_points(day - timedelta(days=1), 1, 99.0))
+        sparse = hc.resolve_historical_context(self.conn, as_of, insights=True)["summary"]
+        rank = sparse["completed_day_peak_rank"]
+        self.assertEqual("partial", rank["coverage"]["state"])
+        self.assertIsNone(rank["peak"])
+        self.assertIsNone(rank["rank"])
+        self.assertEqual(1, len(sparse["prior_60_day_hour_peaks"]))
+
     def test_selected_hour_uses_maximum_observed_and_exact_coverage(self):
         day = date(2026, 1, 15)
         points = self.hour_points(day, 10, 10.0)

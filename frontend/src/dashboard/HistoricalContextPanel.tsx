@@ -8,6 +8,7 @@ import type {
   HistoricalExtrema,
   HistoricalValue,
 } from "./historical-context";
+import { RecentDemand } from "./RecentDemand";
 import { formatValue } from "./units";
 
 function timestamp(value: number | null): string {
@@ -160,7 +161,7 @@ function HistoricalContextContent({
           <span>Selected local hour</span>
           <strong>{measured(selected.value)}</strong>
           <small>
-            {selected.market_date} HE {String(selected.local_hour).padStart(2, "0")} ·{" "}
+            {selected.market_date} {String(selected.local_hour).padStart(2, "0")}:00 CT ·{" "}
             {coverage(selected.coverage)}
           </small>
         </article>
@@ -190,6 +191,7 @@ function HistoricalContextContent({
         </article>
       </div>
 
+      {!refreshFailed && !stale && <RecentDemand summary={summary} />}
       <div
         aria-label="Exact historical demand evidence"
         className="table-scroll historical-context-exact"

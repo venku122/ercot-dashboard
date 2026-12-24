@@ -579,9 +579,11 @@ test("mobile visual evidence states @mobile-vri", async ({ page }) => {
   await clickBelowOverviewCharts(page, supportingReadings.locator("summary"));
   await expect(supportingReadings).toHaveAttribute("open", "");
   await supportingReadings.scrollIntoViewIfNeeded();
-  await expect.soft(supportingReadings).toHaveScreenshot("mobile-supporting-grid-readings.png", {
-    stylePath: fileURLToPath(new URL("./mobile-card-screenshot.css", import.meta.url)),
-  });
+  await withCssPixelAlignment(supportingReadings, () =>
+    expect.soft(supportingReadings).toHaveScreenshot("mobile-supporting-grid-readings.png", {
+      stylePath: fileURLToPath(new URL("./mobile-card-screenshot.css", import.meta.url)),
+    }),
+  );
   await supportingReadings.locator("summary").click();
   await expect(supportingReadings).not.toHaveAttribute("open", "");
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -622,9 +624,11 @@ test("mobile visual evidence states @mobile-vri", async ({ page }) => {
   const healthDetails = page.locator(".grid-health-details");
   await healthDetails.getByText("Grid Health inputs and scoring", { exact: true }).click();
   await healthDetails.scrollIntoViewIfNeeded();
-  await expect.soft(healthDetails).toHaveScreenshot("mobile-grid-health-score.png", {
-    stylePath: fileURLToPath(new URL("./mobile-card-screenshot.css", import.meta.url)),
-  });
+  await withCssPixelAlignment(healthDetails, () =>
+    expect.soft(healthDetails).toHaveScreenshot("mobile-grid-health-score.png", {
+      stylePath: fileURLToPath(new URL("./mobile-card-screenshot.css", import.meta.url)),
+    }),
+  );
   await mobileNavigation.evaluate((element) => {
     element.style.display = "";
   });
@@ -815,3 +819,8 @@ test("share format sends a fixed link or the preview file @mobile-core @responsi
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
 });
+
+import { verifyLayout } from "./layout-flow";
+test("favorite chart order and opt-in alert settings survive reload @responsive @mobile-core", async ({
+  page,
+}) => verifyLayout(page));

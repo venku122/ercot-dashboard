@@ -1,3 +1,6 @@
+import { PersonalDashboard, Watch, choices, readPreferences } from "./dashboard/PersonalDashboard";
+import { enabled as alertsEnabled } from "./dashboard/preferences";
+import { SettlementPrices } from "./dashboard/SettlementPrices";
 import { OutlookPreview } from "./dashboard/NextDayOutlook";
 import { startRangeMeasurement } from "./dashboard/performance";
 import { chartMarkers } from "./dashboard/operations-timeline";
@@ -183,7 +186,7 @@ function WeatherConditions({
   );
 }
 
-type MobileDialogName = "controls" | "events" | "more" | "sources" | null;
+type MobileDialogName = "personal" | "controls" | "events" | "more" | "sources" | null;
 
 type ControlProps = {
   onExplicitLegend: () => void;
@@ -668,6 +671,13 @@ export function App() {
   const loadedChartIdsRef = useRef<Set<string>>(new Set());
   const [mobileDialog, setMobileDialog] = useState<MobileDialogName>(null);
   const [selectedView, setSelectedView] = useState<DashboardViewId>(initialView);
+  const [preferences, setPreferences] = useState(readPreferences);
+  const watching = alertsEnabled(preferences.rules);
+  const layout = preferences.layouts.find((l) => l.name === preferences.active);
+  const customOverview =
+    selectedView === "overview" &&
+    !!layout &&
+    (!state.expandedChart || layout.charts.includes(state.expandedChart));
   useEffect(() => {
     const view = dashboardViewDefinition(selectedView);
     const overview = selectedView === "overview";
@@ -731,7 +741,7 @@ export function App() {
     trendBaselines,
   } = useOverviewData({
     weatherEnabled: selectedView === "weather",
-    enabled: !["outlook", "texas-grid", "external-context"].includes(selectedView),
+    enabled: watching || !["outlook", "texas-grid", "external-context"].includes(selectedView),
     eventsEnabled: state.events,
     overviewQueries,
     time: resolvedTime,
@@ -814,7 +824,9 @@ export function App() {
       .filter(
         (chart) =>
           (selectedView === "overview"
-            ? overviewChartIds.has(chart.id) || engineeringChartIds.has(chart.id)
+            ? (customOverview && layout.charts.includes(chart.id)) ||
+              overviewChartIds.has(chart.id) ||
+              engineeringChartIds.has(chart.id)
             : dashboardViewForGroup(chart.group) === selectedView) &&
           (activeChartIds.has(chart.id) ||
             (selectedView === "overview" &&
@@ -901,6 +913,8 @@ export function App() {
       });
   }, [
     historyQueueRevision,
+    customOverview,
+    layout,
     activeChartIds,
     collapsedGroups,
     state.compare,
@@ -1390,6 +1404,16 @@ export function App() {
         data-dashboard-view={selectedView}
         data-overview-refresh={overviewValidating && !overviewLoading ? "background" : "idle"}
       >
+        {watching && (
+          <Watch
+            rules={preferences.rules}
+            readings={latest}
+            sources={sourceHealth}
+            notices={publicAlerts}
+            now={overviewAsOf}
+            ready={!overviewLoading && !overviewError}
+          />
+        )}
         {selectedView !== "overview" ? (
           <section className="dashboard-view-heading">
             <h2 ref={viewHeadingRef} tabIndex={-1}>
@@ -1461,7 +1485,28 @@ export function App() {
               renderChart={renderChart}
               seriesData={overviewSeriesData}
               time={seriesTime}
-            />
+            >
+              {customOverview ? (
+                <section aria-label="Favorite charts">
+                  <div className="personal-actions">
+                    <strong>{layout.name}</strong>
+                    <button onClick={() => setMobileDialog("personal")}>
+                      Layouts &amp; alerts
+                    </button>
+                  </div>
+                  <div className="homepage-chart-grid">
+                    {layout.charts.map((id) => (
+                      <div
+                        key={id}
+                        className={layout.charts.length === 1 ? "homepage-full" : "homepage-half"}
+                      >
+                        {renderChart(choices.find((c) => c.id === id)!, "overview")}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+            </OverviewCharts>
             <OutlookPreview now={Math.floor(clockMs / 1000)} />
             <section className="homepage-events" aria-label="Operations context">
               <Button ref={eventsTriggerRef} onClick={() => setMobileDialog("events")}>
@@ -1643,6 +1688,7 @@ export function App() {
             <Suspense fallback={<DataLifecycleMessage state="loading" />}>
               <MarketMechanicsPanel enabled={selectedView === "market"} />
             </Suspense>
+            <SettlementPrices />
           </>
         ) : null}
 
@@ -1779,6 +1825,9 @@ export function App() {
         returnFocusRef={moreTriggerRef}
         title="More views"
       >
+        <button className="personal-entry" onClick={() => setMobileDialog("personal")}>
+          Layouts &amp; alerts
+        </button>
         <nav aria-label="More dashboard views" className="more-view-list">
           {dashboardViewDefinitions
             .filter((view) => isMobile || moreDashboardViewIds.includes(view.id))
@@ -1796,6 +1845,23 @@ export function App() {
         </nav>
       </MobileDialog>
 
+      <MobileDialog
+        title="Layouts &amp; alerts"
+        description="Manage your overview and live alerts on this device."
+        onClose={() => setMobileDialog(null)}
+        open={mobileDialog === "personal"}
+        returnFocusRef={moreTriggerRef}
+      >
+        <PersonalDashboard
+          saved={preferences}
+          commit={(next) => {
+            setPreferences(next);
+            setMobileDialog(null);
+            if (next.active !== preferences.active || next.layouts !== preferences.layouts)
+              navigateToView("overview");
+          }}
+        />
+      </MobileDialog>
       <MobileDialog
         description="Collection health and observation freshness are shown separately for every source."
         onClose={() => setMobileDialog(null)}

@@ -61,7 +61,7 @@ export function NextDayOutlook({
 }) {
   const [hours, setHours] = useState(24);
   const { rows, peak, low, demandCount, reserveCount } = projection(data, now, hours);
-  if (!peak && !low) return null;
+  if (!peak && !low) return <p role="status">Next-day projections unavailable for this window.</p>;
   const { wind, solar } = data.renewables ?? {};
   const sources = [
     ["Demand", data.forecast.publication, data.forecast.source_health],
@@ -75,10 +75,14 @@ export function NextDayOutlook({
       issued !== undefined &&
       issued <= now &&
       now - issued <= 3 * 3600 &&
-      health?.state === "healthy";
+      health?.state === "healthy" &&
+      health.freshness_state === "fresh" &&
+      health.availability_status !== "empty" &&
+      health.consecutive_failures === 0;
     return {
       name,
       valid,
+      retained: !valid && issued != null,
       label: !issued ? "unavailable" : when(issued) + (valid ? "" : " (check freshness)"),
     };
   });
@@ -93,7 +97,9 @@ export function NextDayOutlook({
         r.solar == null,
     );
   if (compact && !status.slice(0, 2).every((s) => s.valid))
-    return <p>Next-day projections · Check source freshness in Outlook</p>;
+    return (
+      <p>Next-day projections · Stale or unavailable inputs · Check source freshness in Outlook</p>
+    );
   return (
     <section className="next-day" aria-label="Projected grid conditions">
       <div className="next-day-title">
@@ -110,6 +116,16 @@ export function NextDayOutlook({
           </div>
         )}
       </div>
+      {!compact && (status.some((s) => s.retained) || status.slice(0, 2).some((s) => !s.valid)) && (
+        <p role="status">
+          Stale or unavailable inputs ·{" "}
+          {status
+            .filter((s) => !s.valid)
+            .map((s) => s.name)
+            .join(", ")}
+          . Any values shown use the last available publication.
+        </p>
+      )}
       <div className="next-day-grid">
         <div>
           Peak demand · {demandCount}/{hours}h<b>{power(peak?.demand)}</b>
@@ -212,6 +228,12 @@ export function OutlookPreview({ now }: { now: number }) {
   }, []);
   const { data, error } = useOutlookData(visible);
   return (
-    <div ref={ref}>{data && !error ? <NextDayOutlook data={data} now={now} compact /> : null}</div>
+    <div ref={ref}>
+      {error ? (
+        <p role="status">Next-day projections unavailable · Check Outlook for details.</p>
+      ) : data ? (
+        <NextDayOutlook data={data} now={now} compact />
+      ) : null}
+    </div>
   );
 }
