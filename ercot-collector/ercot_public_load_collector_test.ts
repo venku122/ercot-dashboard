@@ -688,3 +688,72 @@ Deno.test("a fresh retry client serves the catalog and artifacts and preserves t
     undefined,
   );
 });
+
+Deno.test("catalog 302 retries only the configured URL and never reuses cached permission", async () => {
+  const { ErcotApiClient } = await import("./ercot_api.ts");
+  const receiver = new FakeReceiver();
+  // Keep the sample publication inside the two-hour replay window.
+  const pages = await normalPages();
+  for (const page of pages.get(ERCOT_PUBLIC_LOAD_SOURCES["NP3-565-CD"].artifactHref)!) {
+    (page.data as unknown[][])[0]![0] = "2026-08-18T12:00:00";
+  }
+  const fake = new FakeClient(pages);
+  const calls: string[] = [];
+  const pauses: number[] = [];
+  let remaining = 1;
+  let clients = 0;
+  function createClient() {
+    clients++;
+    const api = new ErcotApiClient({
+      credentials: {
+        username: "fixture@example.test",
+        password: "fixture",
+        publicSubscriptionKey: "fixture-key",
+      },
+      tokenEndpoint: "https://auth.test/token",
+      publicBaseUrl: "https://api.test/api/",
+      fetch: async (input, init) => {
+        const url = String(input);
+        if (url === "https://auth.test/token")
+          return Response.json({ access_token: "fixture", expires_in: 3600 });
+        calls.push(url);
+        assertEquals(init?.redirect, "manual");
+        if (remaining-- > 0)
+          return new Response(null, {
+            status: 302,
+            headers: { Location: "https://untrusted.test/login?key=private" },
+          });
+        return Response.json(inventory().reports);
+      },
+    });
+    return {
+      publicReports: () => api.publicReports(),
+      publicArtifact: fake.publicArtifact.bind(fake),
+    };
+  }
+  const collector = new ForecastPublicationCollector(createClient(), receiver, {
+    now: () => Date.parse("2026-08-18T18:00:00Z") / 1000,
+    retryClient: createClient,
+    sleep: async (ms) => {
+      pauses.push(ms);
+    },
+  });
+  assertEquals((await collector.collectOnce()).failed, []);
+  assertEquals(clients, 2);
+  assertEquals(pauses, [15000]);
+  const recovered = receiver.attempts.at(-1)!.diagnostics as JsonObject;
+  assertEquals(recovered.inventory_first_error, "ercot_http_302");
+  assertEquals(recovered.inventory_source, "live");
+  const reads = fake.calls.length;
+  remaining = 3;
+  assertEquals((await collector.collectOnce()).failed.length, 3);
+  assertEquals(pauses, [15000, 15000, 60000]);
+  assertEquals(calls, Array(5).fill("https://api.test/api/public-reports"));
+  assertEquals(fake.calls.length, reads);
+  assertEquals(receiver.attempts.at(-1)!.error, "ercot_http_302");
+  assert(
+    !JSON.stringify(receiver.attempts).includes("private"),
+    "no redirect location in diagnostics",
+  );
+  assertEquals((await collector.collectOnce()).failed, []);
+});

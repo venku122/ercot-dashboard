@@ -495,11 +495,14 @@ export class ForecastPublicationCollector {
           inventory_error: code,
           ...(api?.status ? { inventory_http_status: api.status } : {}),
         };
-        // Never use stale permissions on auth errors or invalid schema.
-        if (!api?.retryable || code.startsWith("ercot_auth")) {
+        // A catalog 302 has cleared on a later request to the original URL.
+        // Never follow Location, forward credentials, or reuse a cached
+        // allowlist after a redirect. Keep auth and artifact policy unchanged.
+        const redirected = api?.status === 302 && code === "ercot_http_302";
+        if (!api?.retryable || redirected || code.startsWith("ercot_auth")) {
           this.#inventoryCache = undefined;
-          if (!api?.retryable) return null;
         }
+        if (!api || (!api.retryable && !redirected)) return null;
         const delay = delays[attempt];
         if (delay !== undefined) {
           await this.#sleep(Math.max(delay, Math.min(120_000, api.retryAfterMs ?? 0)));
@@ -713,9 +716,12 @@ export async function startForecastPublications(): Promise<never> {
     console.log("forecast_publications", runtime.reason);
     return await never();
   }
+  // Isolate the forecast runner from pooled connections used by other feeds.
+  using transport = Deno.createHttpClient({ poolMaxIdlePerHost: 0 });
   const createClient = () =>
     new ErcotApiClient({
       credentials: runtime.credentials,
+      fetch: (input, init) => fetch(input, { ...init, client: transport }),
       requestsPerMinute: 30,
     });
   const collector = new ForecastPublicationCollector(
