@@ -29,3 +29,23 @@ class HealthTests(unittest.TestCase):
             self.assertTrue(problems(payload, now), field)
             grid[field] = old
             self.assertEqual(problems(payload, now), [])
+
+    def test_forecast_inventory_failure_and_recovery(self):
+        now = 1700000000
+        sources = {
+            name: dict(source_id=name, last_success_ts=now, updated_at=now,
+                       freshness_state="fresh", collection_state="healthy")
+            for name in CADENCE
+        }
+        payload = dict(as_of=now, sources=list(sources.values()))
+        for name in ("ercot_public_np3_565_weather_zone_forecast",
+                     "ercot_public_np3_763_system_adequacy",
+                     "ercot_public_np6_345_weather_zone_actual_load",
+                     "ercot_mis_np4_732", "ercot_mis_np4_737"):
+            row = sources[name]
+            row.update(consecutive_failures=1, collection_state="delayed")
+            self.assertEqual(problems(payload, now), [f"{name} latest publication check failed"])
+            row.update(consecutive_failures=0, collection_state="healthy")
+            self.assertEqual(problems(payload, now), [])
+        sources["ercot_public_np6_345_weather_zone_actual_load"]["availability_status"] = "empty"
+        self.assertEqual(problems(payload, now), [])
