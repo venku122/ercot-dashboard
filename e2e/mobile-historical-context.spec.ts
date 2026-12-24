@@ -53,7 +53,9 @@ test("historical context has stable mobile evidence @mobile-vri", async ({ page 
     (element as HTMLElement).style.visibility = "hidden";
   });
   await panel.scrollIntoViewIfNeeded();
-  await expect(panel).toHaveScreenshot("historical-context-mobile.png");
+  await withCssPixelAlignment(panel, () =>
+    expect(panel).toHaveScreenshot("historical-context-mobile.png"),
+  );
   await withCssPixelAlignment(
     panel.getByRole("region", { name: "Exact historical demand evidence" }),
     () =>
@@ -61,4 +63,25 @@ test("historical context has stable mobile evidence @mobile-vri", async ({ page 
         panel.getByRole("region", { name: "Exact historical demand evidence" }),
       ).toHaveScreenshot("historical-context-exact-mobile.png"),
   );
+});
+
+test("recent same-hour demand shows qualified comparisons @responsive @mobile-core", async ({
+  page,
+}) => {
+  const requests: string[] = [];
+  await installMobileApi(page);
+  await installHistoricalContextApi(page, requests, true);
+  await page.route("**/api/v2/tile-catalog**", (route) => route.fulfill({ status: 503 }));
+  await page.route("**/api/v1/series/chunk?*", (route) => route.fulfill({ status: 503 }));
+  await page.goto(
+    `/?view=overview&history=1&live=0&from=${String(AS_OF - 21600)}&to=${String(AS_OF)}&range=21600`,
+  );
+  const region = page.getByRole("region", { name: "Recent same-hour demand" });
+  await expect(region).toContainText("New observed high");
+  await expect(region).toContainText("30 of 60 prior days qualified");
+  await expect(region).toContainText("54.5 GW");
+  await region.locator("summary").click();
+  await expect(region.getByText(/Percentile rank counts/)).toBeVisible();
+  expect(requests).toHaveLength(1);
+  await expectNoHorizontalOverflow(page);
 });

@@ -21,7 +21,7 @@ test("historical context is Overview-only, explicitly collapsible, exact, and UR
   await expect(page).toHaveURL(/history=1/);
   await expect.poll(() => requests).toHaveLength(1);
   expect(requests[0]).toBe(
-    `/api/v1/historical-context?series_key=supply-demand.demand&as_of=${String(AS_OF)}`,
+    `/api/v1/historical-context?series_key=supply-demand.demand&as_of=${String(AS_OF)}&insights=1`,
   );
   await expect(panel).toContainText("75.3 GW");
   await expect(panel).toContainText("Previous local day, same hour");
@@ -53,4 +53,22 @@ test("historical context is Overview-only, explicitly collapsible, exact, and UR
     panel.getByRole("button", { name: "Historical context and records" }),
   ).toHaveAttribute("aria-expanded", "false");
   await expect(panel).not.toContainText("75.3 GW");
+});
+
+test("recent same-hour demand shows qualified comparisons", async ({ page }) => {
+  const requests: string[] = [];
+  await installMobileApi(page);
+  await installHistoricalContextApi(page, requests, true);
+  await page.route("**/api/v2/tile-catalog**", (route) => route.fulfill({ status: 503 }));
+  await page.route("**/api/v1/series/chunk?*", (route) => route.fulfill({ status: 503 }));
+  await page.goto(
+    `/?view=overview&history=1&live=0&from=${String(AS_OF - 21600)}&to=${String(AS_OF)}&range=21600`,
+  );
+  const region = page.getByRole("region", { name: "Recent same-hour demand" });
+  await expect(region).toContainText("New observed high");
+  await expect(region).toContainText("30 of 60 prior days qualified");
+  await expect(region).toContainText("54.5 GW");
+  await region.locator("summary").click();
+  await expect(region.getByText(/Percentile rank counts/)).toBeVisible();
+  expect(requests).toHaveLength(1);
 });

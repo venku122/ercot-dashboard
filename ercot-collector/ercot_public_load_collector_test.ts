@@ -563,3 +563,102 @@ Deno.test("runtime is explicitly disabled and fails honest when any secret is ab
   assert(config.enabled, "complete config enables collection");
   assert(config.credentials.username === "account", "credentials are passed without logging");
 });
+
+Deno.test("inventory retries back off, expire and never mask authorization or withdrawn products", async () => {
+  const { ErcotApiError } = await import("./ercot_api.ts");
+  const now = Date.parse("2026-08-18T18:00:00Z") / 1000;
+  let clock = now;
+  const pauses: number[] = [];
+  const receiver = new FakeReceiver();
+  const client = new FakeClient(await normalPages());
+  const collector = new ForecastPublicationCollector(client, receiver, {
+    now: () => clock,
+    overlapSeconds: 86400,
+    sleep: async (ms) => {
+      pauses.push(ms);
+    },
+  });
+  let failures = 2;
+  client.publicReports = async () => {
+    if (failures-- > 0) {
+      throw new ErcotApiError("ercot_http_503", {
+        status: 503,
+        retryable: true,
+      });
+    }
+    return inventory();
+  };
+  assertEquals((await collector.collectOnce()).failed, []);
+  assertEquals(pauses, [15000, 60000]);
+  failures = 100;
+  clock += 3600;
+  assertEquals((await collector.collectOnce()).failed, []);
+  assertEquals((receiver.attempts.at(-1)!.diagnostics as JsonObject).inventory_source, "cached");
+  clock += 6 * 3600;
+  const reads = client.calls.length;
+  assertEquals((await collector.collectOnce()).failed.length, 3);
+  assertEquals(client.calls.length, reads);
+  assertEquals(receiver.attempts.at(-1)!.error, "ercot_http_503");
+  assert(!receiver.attempts.at(-1)!.checkpoint, "catalog errors never advance a checkpoint");
+  clock = now;
+  failures = 0;
+  await collector.collectOnce();
+  const attempts = pauses.length;
+  client.publicReports = async () => {
+    throw new ErcotApiError("ercot_http_403", { status: 403 });
+  };
+  assertEquals((await collector.collectOnce()).failed.length, 3);
+  assertEquals(pauses.length, attempts);
+  client.publicReports = async () => inventory();
+  await collector.collectOnce();
+  client.publicReports = async () => ({
+    ...inventory(),
+    reports: inventory().reports.slice(1),
+  });
+  assertEquals((await collector.collectOnce()).failed.length, 1);
+  client.publicReports = async () => {
+    throw new ErcotApiError("ercot_request_timeout", { retryable: true });
+  };
+  assertEquals((await collector.collectOnce()).failed.length, 3);
+});
+
+Deno.test("six failed catalog cycles across restart preserve the catch-up window", async () => {
+  const { ErcotApiError } = await import("./ercot_api.ts");
+  const now = Date.parse("2026-08-18T18:00:00Z") / 1000;
+  const receiver = new FakeReceiver();
+  const source = ERCOT_PUBLIC_LOAD_SOURCES["NP3-565-CD"];
+  const previous = now - 7 * 3600;
+  receiver.checkpoints.set(source.sourceId, previous);
+  const pages = await normalPages();
+  for (const page of pages.get(source.artifactHref)!) {
+    (page.data as unknown[][])[0]![0] = "2026-08-18T09:00:00";
+  }
+  const client = new FakeClient(pages);
+  let clock = previous;
+  const restart = () =>
+    new ForecastPublicationCollector(client, receiver, {
+      now: () => clock,
+      maximumLookbackSeconds: 27 * 3600,
+      sleep: async () => {},
+    });
+  const collector = restart();
+  client.publicReports = async () => {
+    throw new ErcotApiError("ercot_request_network_error", { retryable: true });
+  };
+  for (let i = 0; i < 6; i++) {
+    clock += 3600;
+    assertEquals((await collector.collectOnce()).failed.length, 3);
+    assertEquals(receiver.checkpoints.get(source.sourceId), previous);
+  }
+  assertEquals(receiver.ingested.length, 0);
+  client.publicReports = async () => inventory();
+  clock = now;
+  const recovered = await restart().collectOnce();
+  assert(recovered.succeeded.includes("NP3-565-CD"), "load forecast recovered");
+  assertEquals(
+    client.calls.find((c) => c.href === source.artifactHref)?.query.postedDatetimeFrom,
+    "2026-08-18T04:00:00",
+  );
+  assertEquals(receiver.checkpoints.get(source.sourceId), now);
+  assert(receiver.ingested.length > 0, "missed forecast was ingested");
+});

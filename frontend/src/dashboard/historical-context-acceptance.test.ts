@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { recentDemand } from "./recent-demand";
 
 import {
   HISTORICAL_CONTEXT_POLICY,
@@ -178,7 +179,7 @@ describe("PR20 historical context strict frontend contract", () => {
     expect(parseHistoricalContextResolver(fixture)).toEqual(fixture);
     expect(historicalContextAsOf(AS_OF + 3_599)).toBe(AS_OF);
     expect(historicalContextResolverUrl(AS_OF)).toBe(
-      `/api/v1/historical-context?series_key=supply-demand.demand&as_of=${String(AS_OF)}`,
+      `/api/v1/historical-context?series_key=supply-demand.demand&as_of=${String(AS_OF)}&insights=1`,
     );
   });
 
@@ -240,5 +241,83 @@ describe("PR20 historical context strict frontend contract", () => {
     unavailable.summary.selected_hour.coverage = coverage("unavailable");
     unavailable.summary.selected_hour.value = null;
     expect(parseHistoricalContextResolver(unavailable).state).toBe("unavailable");
+  });
+});
+
+describe("recent demand", () => {
+  function enhanced() {
+    const fixture = historicalContextFixture();
+    fixture.summary.prior_60_day_hour_peaks = Array.from({ length: 30 }, (_, i) => ({
+      timestamp: AS_OF - 300 - (30 - i) * 86400,
+      value: 40000 + i * 1000,
+      observed_count: 10,
+      expected_count: 12,
+    }));
+    return fixture;
+  }
+  it("excludes the selected peak and uses Type 7 with midrank ties", () => {
+    const { summary } = parseHistoricalContextResolver(enhanced());
+    expect(recentDemand(summary)).toMatchObject({
+      median: 54500,
+      p10: 42900,
+      p90: 66100,
+      percentile: 100,
+      record: "New observed high",
+      anomaly: "high",
+    });
+    summary.selected_hour.value!.value = 39000;
+    expect(recentDemand(summary)).toMatchObject({
+      percentile: 0,
+      record: "New observed low",
+      anomaly: "low",
+    });
+    summary.selected_hour.value!.value = 68000;
+    expect(recentDemand(summary)).toMatchObject({ record: null, anomaly: "high" });
+    for (const peak of summary.prior_60_day_hour_peaks!) peak.value = 68000;
+    expect(recentDemand(summary)).toMatchObject({ percentile: 50, record: null, anomaly: null });
+  });
+  it("preserves the comparison when a completed window has no observations", () => {
+    const fixture = enhanced();
+    const window = fixture.summary.observed_extrema["7d"];
+    Object.assign(window, {
+      state: "unavailable",
+      minimum: null,
+      maximum: null,
+      coverage: {
+        expected_count: 2016,
+        observed_count: 0,
+        ratio: 0,
+        first_observed_at: null,
+        last_observed_at: null,
+      },
+    });
+    expect(recentDemand(parseHistoricalContextResolver(fixture).summary)?.percentile).toBe(100);
+    Object.assign(window, { coverage: fixture.summary.observed_extrema["30d"].coverage });
+    expect(() => parseHistoricalContextResolver(fixture)).toThrow();
+  });
+  it("withholds claims when prior days or the selected hour lack coverage", () => {
+    const { summary } = enhanced();
+    summary.selected_hour.coverage.state = "partial";
+    expect(recentDemand(summary)).toBeNull();
+    summary.selected_hour.coverage.state = "qualified";
+    summary.prior_60_day_hour_peaks!.pop();
+    expect(recentDemand(summary)).toBeNull();
+    expect(recentDemand(historicalContextFixture().summary)).toBeNull();
+  });
+  it("rejects duplicate dates, wrong hours, out-of-window, malformed and partial peaks", () => {
+    for (const patch of [
+      { timestamp: AS_OF - 300 },
+      { timestamp: AS_OF - 300 - 61 * 86400 },
+      { timestamp: AS_OF - 300 - 29 * 86400 },
+      { timestamp: AS_OF - 300 - 30 * 86400 + 3600 },
+      { observed_count: 9 },
+      { expected_count: 24 },
+      { value: NaN },
+      { extra: 0 },
+    ]) {
+      const fixture = enhanced();
+      Object.assign(fixture.summary.prior_60_day_hour_peaks![0]!, patch);
+      expect(() => parseHistoricalContextResolver(fixture)).toThrow();
+    }
   });
 });

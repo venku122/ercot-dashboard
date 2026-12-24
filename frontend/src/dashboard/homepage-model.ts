@@ -72,26 +72,33 @@ export function precedingObservation(
   at: number,
   maxAge: number,
   nativeCadence = 300,
+  comparison = false,
 ) {
-  if (!series) return null;
+  if (!series || !Number.isFinite(at)) return null;
+  const points = comparison ? series.compare : series.points;
+  const breaks = comparison ? series.comparisonBreaks : series.tileLayout?.breaks;
   let low = 0,
-    high = series.points.length - 1,
+    high = points.length - 1,
     found: Point | undefined;
   while (low <= high) {
     const mid = (low + high) >>> 1;
-    const point = series.points[mid]!;
+    const point = points[mid]!;
     if (point[0] <= at) {
       found = point;
       low = mid + 1;
     } else high = mid - 1;
   }
   if (!found || !Number.isFinite(found[1]) || at - found[0] > maxAge) return null;
+  // A known discontinuity takes precedence over the age tolerance. Do not
+  // carry observations across a source outage or an omitted aggregate tile.
+  if (at > found[0] && low < points.length && breaks?.has(points[low]![0])) return null;
   return {
     ts: found[0],
     value: found[1],
-    aggregate: series.tileLayout
-      ? !series.tileLayout.nativeTimes.has(found[0])
-      : (series.meta.bucket_seconds ?? 0) > nativeCadence,
+    aggregate:
+      !comparison && series.tileLayout
+        ? !series.tileLayout.nativeTimes.has(found[0])
+        : (series.meta.bucket_seconds ?? 0) > nativeCadence,
   };
 }
 

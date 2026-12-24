@@ -12,6 +12,20 @@ https://ercot.tarazevits.io
 
 Hello, I am a Texas resident and the health and status of the Texas power grid is of immense importance to me and my family. This project was originally created by @danopia and visualized in Datadog. This is a fork/reimplementation of that with self-hosted data collection and dashboards. Ironically, this site is hosted in Texas and if the Texas power grid goes down, so will this site!
 
+## Using the dashboard
+
+- Open **More → Layouts & alerts** to choose, order, and save favorite charts. Select **Standard overview** to restore the default, or start another layout. Up to 12 layouts are saved in this browser.
+- Alerts are off by default. Choose active operations notices, negative Houston Hub prices, a Houston Hub price threshold, or a matched capacity-headroom threshold. Checks use live readings even while viewing history. Missing or stale inputs pause the affected checks. Alerts run while the dashboard is open and refreshing. Browser notifications require explicit permission, and background tabs may be suspended. There is no server-side delivery.
+- Tap a chart to pin a time. With keyboard focus on a chart, use the arrows to move among observations, Home or End to jump, Enter or Space to pin, and Escape to clear. Gaps remain unavailable in comparisons.
+- The settlement comparison uses the latest verified real-time 15-minute interval across up to 15 locations. Its CSV carries publication and retrieval times and revision evidence. The Overview price chart has history for Houston, North, and West.
+- The historical demand panel compares the selected hourly peak with the same local hour on the previous 60 dates. It requires at least 30 qualifying peers. These highs and lows refer to the comparison window.
+
+## Forecast recovery
+
+The hourly load collector starts 45 seconds after launch. A retryable catalog failure triggers two further attempts after 15 and 60 seconds, subject to bounded server backoff. Only a fully validated catalog from this process can be reused, for at most six hours. Authentication errors, invalid responses and withdrawn products invalidate the cache. The cache holds catalog metadata only. Each artifact is still fetched and validated.
+
+Source diagnostics record catalog attempts, error codes, available HTTP status and cache age on fallback. Failed reads do not advance the successful checkpoint. Recovery uses two hours of overlap and a maximum 27-hour lookback, so longer outages can require a separate backfill. Outlook flags retained projections and withholds the compact summary when either core forecast is stale or unavailable.
+
 ## Quick start (Docker)
 
 ```bash

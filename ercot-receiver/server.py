@@ -20,6 +20,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 import paired_headroom
+from market_prices import settlement_snapshot
 import social
 import dashboard_performance as performance
 from tile_aggregates import (
@@ -3997,8 +3998,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._rate_limit("historical_context", RATE_LIMIT_STATUS_RPM):
                 return
             params = parse_qs(parsed.query, keep_blank_values=True)
+            insights = params.pop("insights", None)
             if (
                 set(params) != {"series_key", "as_of"}
+                or insights not in (None, ["1"])
                 or any(len(values) != 1 for values in params.values())
                 or params["series_key"][0] != HISTORICAL_CONTEXT_SERIES_KEY
                 or not canonical_unsigned_decimal(params["as_of"][0])
@@ -4011,6 +4014,7 @@ class Handler(BaseHTTPRequestHandler):
             as_of = int(params["as_of"][0])
             canonical_query = (
                 f"series_key={HISTORICAL_CONTEXT_SERIES_KEY}&as_of={as_of}"
+                + ("&insights=1" if insights else "")
             )
             lower_as_of, upper_as_of = historical_context_as_of_bounds(
                 get_db(), now_ts()
@@ -4026,7 +4030,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return
             app = self._app_server()
-            key = f"historical-context:v1:{as_of}"
+            key = f"historical-context:v1:{as_of}" + (":insights" if insights else "")
             payload = app.cache.get(key)
             state = "HIT"
             if payload is None:
@@ -4037,7 +4041,7 @@ class Handler(BaseHTTPRequestHandler):
                     cached = app.cache.get(key)
                     if cached is not None:
                         return cached
-                    value = resolve_historical_context(get_db(), as_of)
+                    value = resolve_historical_context(get_db(), as_of, insights=bool(insights))
                     app.cache.set_if_generation(
                         key, value, generation,
                         {"historical-context"}, ttl_seconds=15,
@@ -5608,6 +5612,22 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(
                     400, {"error": "missing_metric_or_tag_prefix"}, cache_control="no-store"
                 )
+                return
+            if "basis" in qs:
+                if (qs["basis"] != ["interval_end"] or metric != "ercot.pricing"
+                        or tag_prefix != "ercot_region:"):
+                    self._send_json(400, {"error": "invalid_ranking_basis"}, cache_control="no-store")
+                    return
+                app = self._app_server()
+                now = now_ts()
+                key = f"ranking:real-time-spp:v1:{now // 900}"
+                snapshot = app.cache.get(key)
+                if snapshot is None:
+                    generation = app.cache.snapshot_generation()
+                    snapshot = settlement_snapshot(get_db(), now)
+                    app.cache.set_if_generation(key, snapshot, generation, {metric}, ttl_seconds=30)
+                self._send_json(200, {**snapshot, "rows": snapshot["rows"][:limit]},
+                                cache_control="public, max-age=30")
                 return
             cache_key = self._cache_key(
                 "ranking",

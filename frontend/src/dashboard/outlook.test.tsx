@@ -1,4 +1,4 @@
-import { projection } from "./NextDayOutlook";
+import { NextDayOutlook, projection } from "./NextDayOutlook";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -237,4 +237,19 @@ it("aligns fuel forecasts by hour, preserves zeros and gaps, and calculates marg
   expect(projection(data, NOW, 24).low?.ts).toBe(NOW + 24 * 3600);
   supply.rows.push(supply.rows[0]!);
   expect(() => parseOutlookResponse(raw)).toThrow(/ordering/);
+});
+
+it("withholds the compact projection while a failed feed still has a recent timestamp", () => {
+  const data = parseOutlookResponse(fixture());
+  const render = (compact: boolean) =>
+    renderToStaticMarkup(<NextDayOutlook now={NOW} data={data} compact={compact} />);
+  expect(render(true)).toContain("Peak demand");
+  data.forecast.source_health!.consecutive_failures = 1;
+  expect(render(true)).not.toContain("Peak demand");
+  expect(render(false)).toContain("last available publication");
+  data.forecast.source_health!.consecutive_failures = 0;
+  data.forecast.source_health!.availability_status = "empty";
+  expect(render(true)).toContain("Stale or unavailable");
+  data.forecast.source_health!.availability_status = "available";
+  expect(render(true)).toContain("Peak demand");
 });
