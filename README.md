@@ -22,7 +22,7 @@ Hello, I am a Texas resident and the health and status of the Texas power grid i
 
 ## Forecast recovery
 
-The hourly load collector starts 45 seconds after launch. A retryable catalog failure triggers two further attempts after 15 and 60 seconds, subject to bounded server backoff. Only a fully validated catalog from this process can be reused, for at most six hours. Authentication errors, invalid responses and withdrawn products invalidate the cache. The cache holds catalog metadata only. Each artifact is still fetched and validated.
+The hourly load collector starts 45 seconds after launch. A retryable catalog failure triggers two further attempts with fresh API clients after 15 and 60 seconds, subject to bounded server backoff. Only a fully validated catalog from this process can be reused, for at most six hours. Authentication errors, invalid responses and withdrawn products invalidate the cache. The cache holds catalog metadata only. Each artifact is still fetched and validated.
 
 Source diagnostics record catalog attempts, error codes, available HTTP status and cache age on fallback. Failed reads do not advance the successful checkpoint. Recovery uses two hours of overlap and a maximum 27-hour lookback, so longer outages can require a separate backfill. Outlook flags retained projections and withholds the compact summary when either core forecast is stale or unavailable.
 

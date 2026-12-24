@@ -662,3 +662,29 @@ Deno.test("six failed catalog cycles across restart preserve the catch-up window
   assertEquals(receiver.checkpoints.get(source.sourceId), now);
   assert(receiver.ingested.length > 0, "missed forecast was ingested");
 });
+
+Deno.test("a fresh retry client serves the catalog and artifacts and preserves the first error", async () => {
+  const { ErcotApiError } = await import("./ercot_api.ts");
+  const receiver = new FakeReceiver();
+  const initial = new FakeClient(await normalPages());
+  initial.publicReports = async () => {
+    throw new ErcotApiError("ercot_request_timeout", { retryable: true });
+  };
+  const next = new FakeClient(await normalPages());
+  const collector = new ForecastPublicationCollector(initial, receiver, {
+    now: () => Date.parse("2026-08-18T18:00:00Z") / 1000,
+    sleep: async () => {},
+    retryClient: () => next,
+  });
+  assertEquals((await collector.collectOnce()).failed, []);
+  assertEquals(initial.calls.length, 0);
+  assert(next.calls.length > 0, "replacement client fetched artifacts");
+  const recovered = receiver.attempts.at(-1)!.diagnostics as JsonObject;
+  assertEquals(recovered.inventory_first_error, "ercot_request_timeout");
+  assertEquals(recovered.inventory_attempts, 2);
+  await collector.collectOnce();
+  assertEquals(
+    (receiver.attempts.at(-1)!.diagnostics as JsonObject).inventory_first_error,
+    undefined,
+  );
+});
