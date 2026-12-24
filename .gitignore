@@ -22,3 +22,4 @@ analysis/local-data/
 test-results/
 playwright-report/
 artifacts/playwright-report/
+ercot-receiver/web/social-catalog.json

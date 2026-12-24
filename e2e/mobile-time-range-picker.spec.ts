@@ -39,3 +39,30 @@ test("mobile picker is an opaque focus-trapped sheet without overflow @mobile-co
   await expect(trigger).toBeFocused();
   await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe("");
 });
+
+test("keyboard resize keeps time entry in place @mobile-core @responsive", async ({ page }) => {
+  await installMobileApi(page);
+  await page.goto("/");
+  const trigger = page.locator(".time-range-picker__cluster .time-range-picker__input");
+  await expect(trigger).toHaveJSProperty("readOnly", true);
+  await trigger.tap();
+  const sheet = page.getByRole("dialog", { name: "Time range" });
+  const field = sheet.locator(".time-range-picker__input");
+  await expect(field).toHaveCSS("font-size", "16px");
+  await expect(field).toHaveAttribute("inputmode", "none");
+  await field.tap();
+  await expect(field).toHaveAttribute("inputmode", "text");
+  const top = (await field.boundingBox())!.y;
+  const height = await page.evaluate(() => {
+    const vv = window.visualViewport!;
+    const height = Math.max(220, vv.height - 300);
+    Object.defineProperty(vv, "height", { value: height, configurable: true });
+    vv.dispatchEvent(new Event("resize"));
+    return height;
+  });
+  await expect.poll(async () => (await field.boundingBox())!.y).toBeCloseTo(top, 0);
+  const rect = (await sheet.boundingBox())!;
+  expect(rect.y + rect.height).toBeLessThanOrEqual(height + 1);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+});

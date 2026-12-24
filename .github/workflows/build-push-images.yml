@@ -46,6 +46,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run check
       - run: pnpm run test:frontend
+      - run: "python -m pip install --only-binary=:all: Pillow==13.0.0"
       - run: pnpm run test:receiver
       - run: pnpm run test:contracts
       - name: Verify secure Compose contracts

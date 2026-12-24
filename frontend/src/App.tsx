@@ -668,6 +668,31 @@ export function App() {
   const loadedChartIdsRef = useRef<Set<string>>(new Set());
   const [mobileDialog, setMobileDialog] = useState<MobileDialogName>(null);
   const [selectedView, setSelectedView] = useState<DashboardViewId>(initialView);
+  useEffect(() => {
+    const view = dashboardViewDefinition(selectedView);
+    const overview = selectedView === "overview";
+    document.title = overview
+      ? "ERCOT Grid Dashboard | Live Texas Power Grid"
+      : view.label + " | ERCOT Grid Dashboard";
+    const url = "https://ercot.tarazevits.io/" + (overview ? "" : "?view=" + selectedView);
+    const description = overview
+      ? "Track Texas electricity demand, available capacity, grid frequency, wholesale prices and the next-day ERCOT outlook."
+      : view.description;
+    document.querySelector('link[rel="canonical"]')?.setAttribute("href", url);
+    document.querySelector('meta[property="og:url"]')?.setAttribute("content", url);
+    document.querySelector('meta[name="description"]')?.setAttribute("content", description);
+    for (const [key, value] of Object.entries({
+      title: document.title,
+      description,
+      image: "https://ercot.tarazevits.io/share/cards/" + selectedView + ".png",
+      "image:alt": document.title,
+    })) {
+      for (const tag of document.querySelectorAll(
+        'meta[property="og:' + key + '"],meta[name="twitter:' + key + '"]',
+      ))
+        tag.setAttribute("content", value);
+    }
+  }, [selectedView]);
   const isMobile = useMediaQuery(MOBILE_MEDIA_QUERY);
   const controlsTriggerRef = useRef<HTMLButtonElement>(null);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);

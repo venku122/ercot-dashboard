@@ -12,6 +12,7 @@ RUN mkdir -p /src/ercot-receiver/web
 RUN pnpm install --frozen-lockfile && pnpm build
 
 FROM python:3.12-slim
+RUN pip install --no-cache-dir --only-binary=:all: Pillow==13.0.0
 
 WORKDIR /app
 

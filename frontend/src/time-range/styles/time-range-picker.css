@@ -420,7 +420,8 @@
 }
 
 .time-range-picker__backdrop {
-  align-items: flex-end;
+  align-items: flex-start;
+  overscroll-behavior: contain;
   background: rgb(2 6 23 / 72%);
   display: flex;
   inset: 0;

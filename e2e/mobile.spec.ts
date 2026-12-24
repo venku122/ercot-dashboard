@@ -3,6 +3,7 @@ import { withCssPixelAlignment } from "./screenshot-alignment";
 import { fileURLToPath } from "node:url";
 
 import {
+  mockSharePreview,
   clickBelowOverviewCharts,
   expectNoHorizontalOverflow,
   installMobileApi,
@@ -751,4 +752,66 @@ test("iPad weather and advanced analytics remain readable in both orientations @
       path: `${process.env["CAMPAIGN_CAPTURE_DIR"]}/${testInfo.project.name}-advanced.png`,
     });
   }
+});
+
+test("share in inspect keeps focus and recovers from a failed preview @mobile-core @responsive", async ({
+  page,
+}) => {
+  await page.route("**/share/**", (route) => route.fulfill({ status: 503, body: "busy" }));
+  await openPopulated(page);
+  const card = page.locator('[data-chart-id="supply-demand"]').first();
+  await card.getByRole("button", { name: "Open Supply and demand inspect mode" }).click();
+  const trigger = card.getByRole("button", { name: "Share chart" });
+  await trigger.click();
+  const modal = page.getByRole("dialog", { name: "Share chart" });
+  await expect(modal.getByRole("status")).toContainText("Preview unavailable");
+  await expect(modal.getByRole("textbox")).toHaveValue(
+    /\/share\/supply-demand\/\d+\/\d+\/demand,forecast-demand,available-capacity$/,
+  );
+  await expectNoHorizontalOverflow(page);
+  await page.keyboard.press("Escape");
+  await expect(modal).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(card.getByRole("button", { name: "Close inspect", exact: true })).toBeVisible();
+});
+
+test("share format sends a fixed link or the preview file @mobile-core @responsive", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperties(navigator, {
+      canShare: { configurable: true, value: () => true },
+      share: {
+        configurable: true,
+        value: async (payload: ShareData) => {
+          document.body.dataset["shared"] = payload.url ?? payload.files?.[0]?.type ?? "";
+        },
+      },
+    });
+  });
+  await mockSharePreview(page);
+  await openPopulated(page);
+  await page.locator('summary[aria-label="Supply and demand chart menu"]').click();
+  await page.getByRole("menuitem", { name: "Share chart" }).click();
+  const panel = page.getByRole("dialog", { name: "Share chart" });
+  await expect(panel.getByRole("img")).toBeVisible();
+  await expect(panel.getByRole("textbox")).toHaveCount(0);
+  await expect(panel.getByText("Copy Markdown")).toHaveCount(0);
+  await panel.getByRole("button", { name: "Share link" }).click();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-shared",
+    /\/share\/supply-demand\/\d+\/\d+\/demand,forecast-demand,available-capacity$/,
+  );
+  await panel.getByRole("button", { name: "Image", exact: true }).click();
+  await panel.getByRole("button", { name: "Share image", exact: true }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-shared", "image/png");
+  await panel.getByRole("button", { name: "More options" }).click();
+  await expect(panel.getByText("Save PNG")).toBeVisible();
+  await expect(panel.getByText("Copy Markdown")).toBeVisible();
+  await expect.poll(() => panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeVisible();
+  await expect(panel.getByText("Copy Markdown")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
 });

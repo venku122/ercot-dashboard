@@ -1,3 +1,4 @@
+import { ChartShare } from "./ChartShare";
 import { supplyReady } from "./performance";
 import type { ChartMarker } from "./operations-timeline";
 import "chartjs-adapter-date-fns";
@@ -208,6 +209,8 @@ export function ChartCard({
     visible,
   } = useVisible<HTMLElement>(mobile ? "0px" : "100px");
   const [pinned, setPinned] = useState(false);
+  const [share, setShare] = useState<{ path: string; start: number; end: number } | null>(null);
+  const shareTrigger = useRef<HTMLElement>(null);
   const [copied, setCopied] = useState(false);
   const [interpretationOpen, setInterpretationOpen] = useState(!mobile);
   const interpretation = chart.interpretation;
@@ -323,6 +326,16 @@ export function ChartCard({
   const hasData = visibleSeries.some(
     (series) => (seriesData.get(seriesKey(chart.id, series.id))?.points.length ?? 0) > 0,
   );
+
+  function openShare(trigger: HTMLElement | null) {
+    shareTrigger.current = trigger;
+    const ids = visibleSeries
+      .filter((s) => !hiddenSeries.has(seriesKey(chart.id, s.id)))
+      .map((s) => s.id);
+    const start = Math.floor(time.start);
+    const end = Math.floor(time.end);
+    setShare({ start, end, path: ["/share", chart.id, start, end, ids.join(",")].join("/") });
+  }
 
   const dynamic = useRef({ datasets, markers, interactionPolicy, onZoom, seriesData, time });
   const initialDraw = useRef<typeof dynamic.current | null>(null);
@@ -889,6 +902,17 @@ export function ChartCard({
           <details>
             <summary aria-label={`${chart.title} chart menu`}>•••</summary>
             <div className="chart-menu" role="menu">
+              <button
+                role="menuitem"
+                disabled={!hasData}
+                onClick={(event) => {
+                  const menu = event.currentTarget.closest("details");
+                  menu?.removeAttribute("open");
+                  openShare(menu?.querySelector("summary") ?? null);
+                }}
+              >
+                Share chart
+              </button>
               <button onClick={onInspect} role="menuitem">
                 {inspect ? "Close inspect" : "Open inspect"}
               </button>
@@ -924,6 +948,15 @@ export function ChartCard({
               </a>
             </div>
           </details>
+          {share && (
+            <ChartShare
+              title={chart.title}
+              {...share}
+              mobile={mobile}
+              trigger={shareTrigger}
+              close={() => setShare(null)}
+            />
+          )}
         </div>
       </header>
 
@@ -955,6 +988,13 @@ export function ChartCard({
           <a aria-label="ERCOT source" href={chart.sourceUrl} rel="noreferrer" target="_blank">
             Source
           </a>
+          <button
+            aria-label="Share chart"
+            disabled={!hasData}
+            onClick={(event) => openShare(event.currentTarget)}
+          >
+            Share
+          </button>
           <button aria-label="Show data table" disabled={!hasData} onClick={showDataTable}>
             Data
           </button>
