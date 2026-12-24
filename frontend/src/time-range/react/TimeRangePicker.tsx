@@ -320,7 +320,7 @@ export function TimeRangePicker({
     setCalendarHover(null);
     setError(null);
     setErrorCode(null);
-    requestAnimationFrame(() => inputRef.current?.focus());
+    requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
   };
 
   const openPicker = (replaceExpression = false) => {
@@ -608,6 +608,11 @@ export function TimeRangePicker({
         aria-invalid={error ? "true" : undefined}
         aria-label={text.trigger}
         className="time-range-picker__input"
+        readOnly={!mobile && presentation === "mobile"}
+        inputMode={presentation === "mobile" ? "none" : "text"}
+        onPointerDown={(event) => {
+          if (mobile) event.currentTarget.inputMode = "text";
+        }}
         onChange={(event) => {
           setDraftExpression(event.target.value);
           setActiveOptionIndex(-1);

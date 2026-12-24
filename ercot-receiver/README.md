@@ -120,6 +120,14 @@ pnpm run build
 
 The production image builds the React frontend during the receiver Docker build, then serves the resulting static assets from `/app/web` with the existing Python server.
 
+## Public chart previews
+
+For a local receiver, install `Pillow==13.0.0` in the Python environment and run `pnpm build` before starting the server. The Docker build handles both steps. Rebuild and restart when chart definitions change. Vite exports the chart and dashboard view catalog alongside the application bundle.
+
+The chart menu and inspect toolbar open **Share chart**. A link selects public series and fixed Unix seconds in `/share/{chart}/{start}/{end}/{series}`. Append `.png` to embed the 1200 × 630 image directly. The image plots independent series in their original units and Central time. It excludes comparisons and event markers. Use Save PNG for a permanent copy because corrections or retention can change later renders.
+
+The receiver caches images for five minutes, coalesces identical reads, limits cache misses to 20 per client per minute and accepts two simultaneous chart renders. Busy previews return HTTP 503. The canonical origin is `https://ercot.tarazevits.io`. Chart pages are public but excluded from the sitemap and marked noindex. Dashboard views have separate crawlable metadata and images.
+
 ## Dashboard performance
 
 - `POST /api/series/batch` accepts an optional top-level `blocks: 1`. Eligible live 1,200-point queries (up to 32 days, no explicit rollup or seasonality) return an ordered block manifest. Supply the previous IDs per selector in `known`. Retain only blocks present in the new manifest, resolve omitted point arrays by ID, concatenate, then exclude zero-based indexes in `omitted` to apply the final point cap. Other requests retain the complete points shape. Native summaries include trapezoidal energy across block boundaries. Ingest invalidates intersecting blocks, including older corrections.

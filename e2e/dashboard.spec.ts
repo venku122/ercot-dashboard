@@ -1,4 +1,4 @@
-import { mockHeadroom } from "./mobile-fixtures";
+import { mockHeadroom, mockSharePreview } from "./mobile-fixtures";
 import { expect, test, type Page } from "@playwright/test";
 import { withCssPixelAlignment } from "./screenshot-alignment";
 
@@ -1293,4 +1293,28 @@ test("overview performance budgets cover layout, keyboard tables and range updat
   await expect(page.locator("main")).toHaveAttribute("aria-busy", "false");
   await expect(card.locator("canvas")).toHaveAttribute("data-chart-ready", "true");
   expect(performance.now() - started).toBeLessThan(2000);
+});
+
+test("chart sharing previews link and image actions", async ({ page }) => {
+  await installApi(page);
+  await mockSharePreview(page);
+  await page.goto("/");
+  const trigger = page.locator('summary[aria-label="Supply and demand chart menu"]');
+  await trigger.click();
+  await page.getByRole("menuitem", { name: "Share chart" }).click();
+  const panel = page.getByRole("dialog", { name: "Share chart" });
+  await expect(panel.getByRole("img")).toBeVisible();
+  await panel.getByRole("button", { name: "Copy link" }).click();
+  await expect(panel.getByRole("status")).toHaveText("Link copied");
+  const url = await page.evaluate(() => navigator.clipboard.readText());
+  expect(url).toContain("/share/supply-demand/");
+  await panel.getByRole("button", { name: "Image", exact: true }).click();
+  await panel.getByRole("button", { name: "Copy image", exact: true }).click();
+  await expect(panel.getByRole("status")).toHaveText("Image copied");
+  await panel.getByRole("button", { name: "More options" }).click();
+  await panel.getByText("Copy Markdown").click();
+  await expect(panel.getByRole("status")).toHaveText("Markdown copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(url + ".png");
+  await panel.getByRole("button", { name: "Close share chart" }).click();
+  await expect(trigger).toBeFocused();
 });

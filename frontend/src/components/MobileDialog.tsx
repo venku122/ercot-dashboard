@@ -38,10 +38,26 @@ export function MobileDialog({
     const previousOverflow = document.body.style.overflow;
     const returnTarget = returnFocusRef?.current ?? document.activeElement;
     document.body.style.overflow = "hidden";
-    surfaceRef.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    const backdrop = surfaceRef.current?.parentElement;
+    const viewport = window.visualViewport;
+    const fit = () => {
+      if (backdrop && viewport)
+        Object.assign(backdrop.style, {
+          height: viewport.height + "px",
+          top: viewport.offsetTop + "px",
+        });
+    };
+    fit();
+    viewport?.addEventListener("resize", fit);
+    viewport?.addEventListener("scroll", fit);
+    surfaceRef.current
+      ?.querySelector<HTMLElement>("[data-autofocus]")
+      ?.focus({ preventScroll: true });
     return () => {
+      viewport?.removeEventListener("resize", fit);
+      viewport?.removeEventListener("scroll", fit);
       document.body.style.overflow = previousOverflow;
-      if (returnTarget instanceof HTMLElement) returnTarget.focus();
+      if (returnTarget instanceof HTMLElement) returnTarget.focus({ preventScroll: true });
     };
   }, [open, returnFocusRef]);
 
@@ -60,6 +76,7 @@ export function MobileDialog({
         aria-modal="true"
         className={`mobile-dialog ${className}`}
         onKeyDown={(event) => {
+          event.stopPropagation();
           if (event.key === "Escape") {
             event.preventDefault();
             onClose();

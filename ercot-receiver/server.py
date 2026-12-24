@@ -20,6 +20,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 import paired_headroom
+import social
 import dashboard_performance as performance
 from tile_aggregates import (
     aggregate_points,
@@ -2492,8 +2493,7 @@ class RequestTooLarge(ValueError):
     pass
 
 
-class TileBackfillIncomplete(RuntimeError):
-    pass
+TileBackfillIncomplete = paired_headroom.TileBackfillIncomplete
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -3849,8 +3849,14 @@ class Handler(BaseHTTPRequestHandler):
         payload_out = {"series": result}
         return payload_out, dependencies
 
+    def do_HEAD(self):
+        if not social.serve(self, urlparse(self.path), WEB_DIR, get_db, TILE_CATALOG_BY_KEY):
+            self.send_error(404)
+
     def do_GET(self):
         parsed = urlparse(self.path)
+        if social.serve(self, parsed, WEB_DIR, get_db, TILE_CATALOG_BY_KEY):
+            return
         if parsed.path == "/api/v1/headroom":
             if not self._rate_limit("headroom", RATE_LIMIT_SERIES_RPM):
                 return
@@ -5839,6 +5845,10 @@ def diagnostic_counts():
 
 
 class Server(ThreadingHTTPServer):
+    # Python 3.12 defaults to five pending sockets. A dashboard load can
+    # open more than that before the handler can coalesce matching reads.
+    request_queue_size = 64
+
     def __init__(self, addr):
         super().__init__(addr, Handler)
         conn = sqlite3.connect(DB_PATH, check_same_thread=False)

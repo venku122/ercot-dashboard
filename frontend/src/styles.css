@@ -5265,3 +5265,242 @@ body {
 .legend-table:has(th:nth-child(6)) th:last-child {
   width: 130px;
 }
+
+.mobile-dialog-backdrop {
+  z-index: 1000;
+  overscroll-behavior: contain;
+}
+.mobile-dialog-header button {
+  flex-shrink: 0;
+}
+.mobile-dialog-backdrop:has(
+    .sheet-controls,
+    input:not([readonly], [type="checkbox"], [type="radio"])
+  )
+  .mobile-dialog {
+  max-height: min(100%, 88svh);
+}
+
+@media (max-width: 700px), (pointer: coarse) {
+  body
+    :is(input:not([type="checkbox"], [type="radio"], [type="range"], [readonly]), textarea, select),
+  body .share-chart input {
+    font-size: 16px !important;
+  }
+  .mobile-dialog-backdrop:has(
+    .sheet-controls,
+    input:not([readonly], [type="checkbox"], [type="radio"])
+  ) {
+    align-items: flex-start;
+    padding-top: max(8px, env(safe-area-inset-top));
+  }
+}
+@media (pointer: coarse) {
+  .sheet-controls select,
+  .operations-timeline-controls select {
+    appearance: none;
+    min-height: 44px;
+    padding: 8px 28px 8px 10px;
+    background-image:
+      linear-gradient(45deg, transparent 50%, currentColor 50%),
+      linear-gradient(135deg, currentColor 50%, transparent 50%);
+    background-position:
+      right 15px center,
+      right 10px center;
+    background-size: 5px 5px;
+    background-repeat: no-repeat;
+  }
+}
+.sheet-controls label:has(select[aria-label="Chart markers"]) {
+  grid-column: 1/-1;
+}
+
+.share-chart {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  box-sizing: border-box;
+  width: min(362px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  padding: 16px;
+  background: #111c2d;
+  color: #f1f6ff;
+  border: 1px solid #34445c;
+  border-radius: 15px;
+  box-shadow: 0 16px 54px #01081588;
+  overscroll-behavior: contain;
+  overflow: auto;
+  font-size: 14px;
+}
+.share-chart::backdrop {
+  background: #03071218;
+}
+.share-sheet::backdrop {
+  background: #03071270;
+}
+.share-sheet {
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(100%, 500px);
+  border-radius: 22px 22px 0 0;
+  padding: 8px 16px max(22px, env(safe-area-inset-bottom));
+}
+.share-sheet::before {
+  content: "";
+  display: block;
+  width: 36px;
+  height: 4px;
+  background: #53647a;
+  border-radius: 8px;
+  margin: 0 auto 8px;
+}
+.share-chart header,
+.share-actions,
+.share-format,
+.share-chart :is(button, a) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.share-chart header {
+  justify-content: space-between;
+  margin: 0 0 10px 4px;
+}
+.share-chart h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0;
+}
+.share-chart p {
+  margin: 4px 0 0;
+  color: #a9b9cf;
+  font-size: 13px;
+}
+.share-chart :is(button, a, input) {
+  border-radius: 10px;
+  color: inherit;
+  border: 1px solid transparent;
+  background: transparent;
+  min-height: 44px;
+  justify-content: center;
+  min-width: 44px;
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 500;
+  padding: 0 8px;
+}
+.share-chart svg {
+  flex: none;
+}
+.share-chart header button {
+  color: #b0c1d6;
+}
+.share-chart input {
+  width: 100%;
+  border-color: #35465d;
+  margin-top: 10px;
+}
+.share-preview {
+  aspect-ratio: 1200/630;
+  display: grid;
+  place-items: center;
+  position: relative;
+  background: #0c1626;
+  color: #a9b9cf;
+  overflow: hidden;
+  border: 1px solid #2d4059;
+  border-radius: 10px;
+}
+.share-preview img {
+  width: 100%;
+  height: auto;
+}
+.share-preview .share-feedback {
+  position: absolute;
+  padding: 9px 15px;
+  border-radius: 12px;
+  background: #c9f8eb;
+  color: #123635;
+  font-weight: 600;
+  box-shadow: 0 4px 20px #0004;
+}
+.share-format {
+  padding: 4px;
+  background: #08111f;
+  border-radius: 11px;
+  margin: 13px 0 9px;
+  gap: 2px;
+}
+.share-format button {
+  flex: 1;
+  color: #adbed6;
+  min-height: 38px;
+}
+.share-sheet .share-format button {
+  min-height: 44px;
+}
+.share-format [aria-pressed="true"] {
+  background: #26374d;
+  color: white;
+  border-radius: 8px;
+}
+.share-chart button:disabled {
+  opacity: 0.45;
+}
+.share-actions :is(button, a) {
+  background: #182538;
+  border-color: #35465d;
+  flex: auto;
+  white-space: nowrap;
+}
+.share-actions button:last-child {
+  flex: none;
+}
+.share-actions :first-child:not(:last-child) {
+  background: #69e0c9;
+  color: #062b2a;
+  font-weight: 650;
+}
+.share-chart :is(a, button):not(:disabled):hover {
+  border-color: #69e0c9;
+  filter: brightness(1.1);
+}
+.share-more {
+  position: absolute;
+  bottom: 74px;
+  right: 14px;
+  background: #1b293d;
+  border: 1px solid #43536a;
+  border-radius: 12px;
+  padding: 6px;
+  box-shadow: 0 12px 30px #0008;
+}
+.share-more :is(button, a) {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 12px;
+}
+@media (max-width: 360px) {
+  .share-actions :is(a, button) {
+    font-size: 13px;
+    padding: 0 6px;
+    gap: 5px;
+  }
+}
+@media (max-height: 480px) {
+  .share-sheet {
+    padding-bottom: 8px;
+  }
+  .share-sheet .share-preview {
+    max-height: 32dvh;
+    margin: auto;
+  }
+  .share-sheet .share-format {
+    margin: 5px 0;
+  }
+  .share-sheet::before {
+    display: none;
+  }
+}

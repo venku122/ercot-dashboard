@@ -10,6 +10,10 @@ WEEK = 7 * DAY
 KEYS = ("supply-demand.available-capacity", "supply-demand.demand")
 
 
+class TileBackfillIncomplete(RuntimeError):
+    """Series metadata is still being backfilled."""
+
+
 def pairs(capacity, demand):
     # Ambiguous duplicates cannot establish which two observations belong together.
     def unique(rows):
@@ -53,6 +57,11 @@ def serve(handler, query, conn, catalog, statistics, sample):
             raise ValueError
     except ValueError:
         return handler._send_json(400, {"error": "invalid_headroom_window"}, cache_control="no-store")
+    rows, cadence = read_pairs(handler, conn, catalog, start, end, realtime)
+    handler._send_json(200, project(rows, start, end, statistics, sample, cadence), cache_control="no-store")
+
+
+def read_pairs(handler, conn, catalog, start, end, realtime):
     app = handler._app_server()
     definitions = [catalog[key] for key in KEYS]
     if realtime:
@@ -81,4 +90,4 @@ def serve(handler, query, conn, catalog, statistics, sample):
 
     rows = [row for left in range(start // WEEK * WEEK, end + 1, WEEK)
             for row in block(left) if start <= row[0] <= end]
-    handler._send_json(200, project(rows, start, end, statistics, sample, cadence), cache_control="no-store")
+    return rows, cadence

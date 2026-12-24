@@ -462,3 +462,8 @@ export async function mockHeadroom(page: Page, empty: boolean, value: (index: nu
     });
   });
 }
+
+export async function mockSharePreview(page: Page) {
+  const body = await page.screenshot({ type: "png", clip: { x: 0, y: 0, width: 120, height: 63 } });
+  await page.route("**/share/**", (route) => route.fulfill({ contentType: "image/png", body }));
+}
