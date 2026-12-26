@@ -2826,7 +2826,38 @@ class Handler(BaseHTTPRequestHandler):
         }
         return payload
 
+    def _public_http_redirect(self):
+        # The tunnel itself uses HTTP. Only redirect public visitor traffic,
+        # never infer the scheme from the socket or reflect Host into Location.
+        headers = getattr(self, "headers", {})
+        host = headers.get("Host", "").lower()
+        if host not in ("ercot.tarazevits.io", "ercot.tarazevits.io:80"):
+            return False
+        scheme = headers.get("X-Forwarded-Proto", "").strip().lower()
+        visitor = headers.get("CF-Visitor")
+        if visitor:
+            try:
+                info = json.loads(visitor)
+            except ValueError:
+                return False
+            if not isinstance(info, dict):
+                return False
+            scheme = info.get("scheme")
+        if scheme != "http":
+            return False
+        if not self.path.startswith("/") or any(ord(char) < 32 for char in self.path):
+            self._send_text(400, "invalid_request_target", cache_control="no-store")
+            return True
+        self.send_response(308)
+        self.send_header("Location", social.ORIGIN + self.path)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return True
+
     def do_POST(self):
+        if self._public_http_redirect():
+            return
         if self.path == "/api/v1/performance":
             if not self._rate_limit("browser_perf", RATE_LIMIT_STATUS_RPM):
                 return
@@ -3699,6 +3730,8 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_GET(self):
+        if self._public_http_redirect():
+            return
         parsed = urlparse(self.path)
         if social.serve(self, parsed, WEB_DIR, get_db, TILE_CATALOG_BY_KEY):
             return
@@ -5673,6 +5706,8 @@ class Handler(BaseHTTPRequestHandler):
                          cdn_control=None if fingerprinted else "no-store")
 
     def do_OPTIONS(self):
+        if self._public_http_redirect():
+            return
         if not self.path.startswith("/api/"):
             self._send_text(404, "not_found", cache_control="no-store")
             return
