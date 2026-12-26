@@ -2330,6 +2330,25 @@ class RequestTooLarge(ValueError):
 TileBackfillIncomplete = paired_headroom.TileBackfillIncomplete
 
 
+def accepts_gzip(header):
+    # An explicit refusal takes precedence over a wildcard.
+    wildcard = False
+    for token in header.lower().split(","):
+        name, _, params = token.strip().partition(";")
+        if name.strip() not in ("gzip", "*"):
+            continue
+        try:
+            allowed = not params or (
+                params.strip().startswith("q=") and 0 < float(params.strip()[2:]) <= 1
+            )
+        except ValueError:
+            allowed = False
+        if name.strip() == "gzip":
+            return allowed
+        wildcard = allowed
+    return wildcard
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ERCOTReceiver/0.2"
 
@@ -5702,8 +5721,16 @@ class Handler(BaseHTTPRequestHandler):
         # Only canonical Vite fingerprinted filenames can outlive a release.
         fingerprinted = re.fullmatch(r"/assets/[\w.-]+-[A-Za-z0-9_-]{8,}\.[a-zA-Z0-9]+", path)
         policy = "public, max-age=31536000, immutable" if fingerprinted else "no-cache"
+        headers = {}
+        if fingerprinted and target.suffix == ".js":
+            compressed = target.with_name(target.name + ".gz")
+            if not compressed.is_symlink() and compressed.is_file():
+                headers["Vary"] = "Accept-Encoding"
+                if accepts_gzip(self.headers.get("Accept-Encoding", "")):
+                    headers["Content-Encoding"] = "gzip"
+                    target = compressed
         self._send_bytes(200, target.read_bytes(), content_type, policy,
-                         cdn_control=None if fingerprinted else "no-store")
+                         extra_headers=headers, cdn_control=None if fingerprinted else "no-store")
 
     def do_OPTIONS(self):
         if self._public_http_redirect():

@@ -54,6 +54,27 @@ export default defineConfig(({ mode }) => ({
     tailwindcss(),
     react(),
     {
+      name: "compressed-chunks",
+      // Separate immutable URLs from older uncompressed edge entries.
+      augmentChunkHash: () => "gzip-v1",
+      generateBundle: {
+        order: "post",
+        async handler(_, bundle) {
+          for (const file of Object.values(bundle)) {
+            if (file.type !== "chunk" || file.code.length < 1024) continue;
+            const stream = new Blob([file.code])
+              .stream()
+              .pipeThrough(new CompressionStream("gzip"));
+            this.emitFile({
+              type: "asset",
+              fileName: file.fileName + ".gz",
+              source: new Uint8Array(await new Response(stream).arrayBuffer()),
+            });
+          }
+        },
+      },
+    },
+    {
       name: "social-catalog",
       generateBundle() {
         this.emitFile({ type: "asset", fileName: "social-catalog.json", source: socialCatalog() });
