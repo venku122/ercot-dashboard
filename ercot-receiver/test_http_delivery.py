@@ -97,6 +97,29 @@ class DeliveryTests(unittest.TestCase):
             headers, _ = self.request(missing, status, "*")
             self.assertEqual(headers["Cache-Control"], "no-store")
 
+    def test_precompressed_javascript_and_variant_validation(self):
+        (self.root / "assets").mkdir()
+        path = "/assets/app-ABcd1234.js"
+        js = self.root / path[1:]
+        js.write_bytes(b"console.log(1);" * 400)
+        compressed = gzip.compress(js.read_bytes())
+        js.with_suffix(".js.gz").write_bytes(compressed)
+        accept = {"Accept-Encoding": "br, gzip, zstd"}
+        raw, body = self.request(path, forwarded={"Accept-Encoding": "*, gzip;q=0"})
+        self.assertNotIn("Content-Encoding", raw)
+        self.assertEqual(raw["Vary"], "Accept-Encoding")
+        headers, data = self.request(path, condition=raw["ETag"], forwarded=accept)
+        self.assertEqual(gzip.decompress(data), body)
+        self.assertEqual(headers["Content-Encoding"], "gzip")
+        self.assertNotEqual(raw["ETag"], headers["ETag"])
+        head, _ = self.request(path, method="HEAD", forwarded=accept)
+        self.assertEqual(head["Content-Length"], str(len(compressed)))
+        conditional, _ = self.request(path, 304, headers["ETag"], forwarded=accept)
+        self.assertEqual(conditional["Vary"], "Accept-Encoding")
+        identity, plain = self.request(path, condition=headers["ETag"])
+        self.assertEqual(plain, body)
+        self.assertEqual(identity["ETag"], raw["ETag"])
+
     def test_share_refresh_and_no_negative_caching(self):
         (self.root / "social-catalog.json").write_text(json.dumps({
             "views": {"overview": {"label": "Grid", "description": "Texas"}}, "charts": {},
