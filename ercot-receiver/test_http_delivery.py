@@ -31,13 +31,13 @@ class DeliveryTests(unittest.TestCase):
             cache=server.Cache(60), singleflight=server.SingleFlight(), limiter=server.RateLimiter(),
         )
 
-    def request(self, path, status=200, condition=None, method="GET"):
+    def request(self, path, status=200, condition=None, method="GET", forwarded=None):
         handler = server.Handler.__new__(server.Handler)
         handler.server = self.app
         handler.client_address = ("127.0.0.1", 9999)
         handler.command = method
         handler.path = path
-        handler.headers = {"Origin": "https://example.test"}
+        handler.headers = {"Origin": "https://example.test", **(forwarded or {})}
         if condition:
             handler.headers["If-None-Match"] = condition
         headers = {}
@@ -52,6 +52,27 @@ class DeliveryTests(unittest.TestCase):
         if status == 304:
             self.assertNotIn("Content-Length", headers)
         return headers, body
+
+    def test_public_http_upgrade_preserves_links_and_excludes_origin_traffic(self):
+        path = "/?view=generation&from=101&tag=a%3Ab&tag=c"
+        public = {"Host": "ercot.tarazevits.io", "X-Forwarded-Proto": "http"}
+        for method in ("GET", "HEAD", "POST", "OPTIONS"):
+            headers, body = self.request(path, 308, method=method, forwarded=public)
+            self.assertEqual(headers["Location"], "https://ercot.tarazevits.io" + path)
+            self.assertEqual(body, b"")
+        headers, _ = self.request("//example.org/a", 308, forwarded={
+            "Host": "ercot.tarazevits.io:80", "CF-Visitor": '{"scheme":"http"}',
+        })
+        self.assertEqual(headers["Location"], "https://ercot.tarazevits.io//example.org/a")
+        for forwarded in (
+            {**public, "X-Forwarded-Proto": "https"},
+            {**public, "CF-Visitor": '{"scheme":"https"}'},
+            {**public, "Host": "receiver:8080"},
+            {**public, "Host": "ercot.tarazevits.io.example.org"},
+            {"Host": "ercot.tarazevits.io"},
+        ):
+            headers, _ = self.request("/api/v2/tile-catalog", forwarded=forwarded)
+            self.assertNotIn("Location", headers)
 
     def test_versioned_and_mutable_assets(self):
         (self.root / "assets").mkdir()
