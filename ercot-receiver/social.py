@@ -293,17 +293,15 @@ def serve(handler, parsed, root, get_db, tiles):
     ):
         return False
 
-    def send(body, kind="text/plain", status=200, cache="public, max-age=300"):
-        data = body if isinstance(body, bytes) else body.encode()
-        handler.send_response(status)
-        handler.send_header(
-            "Content-Type", kind if isinstance(body, bytes) else kind + "; charset=utf-8"
+    def send(body, kind="text/plain", status=200):
+        # Shared links are stable across corrections. Browsers must validate
+        # before reuse, while an edge may absorb short bursts of preview hits.
+        binary = isinstance(body, bytes)
+        handler._send_bytes(
+            status, body if binary else body.encode(),
+            kind if binary else kind + "; charset=utf-8", "no-cache",
+            cdn_control="public, max-age=60, must-revalidate" if path.startswith("/share/") else "no-store",
         )
-        handler.send_header("Cache-Control", cache if status == 200 else "no-store")
-        handler.send_header("Content-Length", str(len(data)))
-        handler.end_headers()
-        if handler.command != "HEAD":
-            handler.wfile.write(data)
         return True
 
     if path == "/robots.txt":
@@ -324,7 +322,7 @@ def serve(handler, parsed, root, get_db, tiles):
     if path in ("/", "/index.html"):
         key = parse_qs(parsed.query).get("view", ["overview"])[0]
         return send(
-            dashboard(root, views, key if key in views else "overview"), "text/html", cache="no-cache"
+            dashboard(root, views, key if key in views else "overview"), "text/html"
         )
     card = re.fullmatch(r"/share/cards/([a-z-]+)\.png", path)
     if card and card[1] in views:

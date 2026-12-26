@@ -11,7 +11,7 @@ import threading
 import time
 from contextlib import closing
 from pathlib import Path
-from collections import Counter, OrderedDict, defaultdict
+from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from typing import cast
@@ -19,10 +19,12 @@ from typing import cast
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
+from receiver_cache import Cache, CACHE_MAX_ENTRIES
 import paired_headroom
 from market_prices import settlement_snapshot
 import social
 import dashboard_performance as performance
+import diagnostic_rollup
 from tile_aggregates import (
     aggregate_points,
     deserialize_aggregate,
@@ -128,7 +130,7 @@ DB_PATH = os.path.join(BASE_DIR, "data", "metrics.db")
 WEB_DIR = os.path.join(BASE_DIR, "web")
 API_KEY = os.environ.get("METRICS_API_KEY")
 CACHE_TTL_SECONDS = int(os.environ.get("CACHE_TTL_SECONDS", "10"))
-CACHE_MAX_ENTRIES = int(os.environ.get("CACHE_MAX_ENTRIES", "1024"))
+
 CACHE_CONTROL_MAX_AGE = int(os.environ.get("CACHE_CONTROL_MAX_AGE", "30"))
 SEALED_HISTORY_AGE_SECONDS = int(os.environ.get("SEALED_HISTORY_AGE_SECONDS", "86400"))
 SEALED_CACHE_TTL_SECONDS = int(os.environ.get("SEALED_CACHE_TTL_SECONDS", "86400"))
@@ -684,6 +686,10 @@ def tile_catalog_payload():
     }
 
 
+# Current readings must be validated before reuse, even on a disconnected client.
+LIVE_CACHE_CONTROL = "public, no-cache, must-revalidate"
+
+
 def historical_cache_policy(end):
     current = now_ts()
     if end <= current - SEALED_HISTORY_AGE_SECONDS:
@@ -696,12 +702,12 @@ def historical_cache_policy(end):
         return (
             "recent",
             RECENT_CACHE_TTL_SECONDS,
-            "public, max-age=60, s-maxage=300, stale-while-revalidate=60",
+            "public, max-age=0, s-maxage=15, must-revalidate",
         )
     return (
         "live",
         CACHE_TTL_SECONDS,
-        "public, max-age=5, s-maxage=15, stale-while-revalidate=30",
+        LIVE_CACHE_CONTROL,
     )
 
 
@@ -866,39 +872,23 @@ def audit_metric_tag_drift(conn: sqlite3.Connection, *, limit: int = 100):
     return drift
 
 
-def normalized_series_readiness(conn: sqlite3.Connection):
-    """Return bounded public-safe readiness without exposing internal IDs."""
-    unassigned = int(
-        conn.execute(
-            "SELECT COUNT(*) FROM metrics WHERE series_id IS NULL"
-        ).fetchone()[0]
-    )
-    blocked = []
-    payload_builder = globals().get("tile_catalog_payload")
-    if unassigned and callable(payload_builder):
-        required_metrics = sorted(
-            {
-                selector["metric"]
-                for entry in payload_builder().get("series", [])
-                if isinstance(entry, dict)
-                and isinstance((selector := entry.get("selector")), dict)
-                and isinstance(selector.get("metric"), str)
-            }
-        )
-        for metric in required_metrics:
-            count = int(
-                conn.execute(
-                    "SELECT COUNT(*) FROM metrics "
-                    "WHERE metric_name=? AND series_id IS NULL",
-                    (metric,),
-                ).fetchone()[0]
-            )
-            if count:
-                blocked.append({"metric": metric, "unassigned_rows": count})
+def normalized_series_readiness(conn: sqlite3.Connection, *, missing=None):
+    """Return public-safe readiness without exposing internal IDs."""
+    if missing is None:
+        # Offline migration tools need the current transaction, including any
+        # uncommitted backfill. Status supplies its precomputed grouped counts.
+        missing = dict(conn.execute(
+            "SELECT metric_name, count(*) FROM metrics "
+            "WHERE series_id IS NULL GROUP BY metric_name"
+        ))
+    required = {entry["metric"] for entry in TILE_CATALOG_BY_KEY.values()}
     return {
-        "ready": unassigned == 0 and not blocked,
-        "unassigned_rows": unassigned,
-        "blocked_tile_series": blocked,
+        "ready": not missing,
+        "unassigned_rows": sum(missing.values()),
+        "blocked_tile_series": [
+            {"metric": name, "unassigned_rows": missing[name]}
+            for name in sorted(required.intersection(missing))
+        ],
     }
 
 
@@ -980,12 +970,21 @@ def init_db(conn: sqlite3.Connection) -> None:
         """
     )
     conn.commit()
-    backfill_metric_series(
-        conn,
-        batch_size=SERIES_BACKFILL_BATCH_SIZE,
-        commit_each_batch=True,
-        max_batches=SERIES_BACKFILL_MAX_BATCHES,
-    )
+    # The ordered migration query can walk every row when backfill is
+    # complete. Probe the existing partial index first on upgraded databases.
+    has_index = conn.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type='index' AND name='idx_metrics_unbackfilled_name'"
+    ).fetchone()
+    if not has_index or conn.execute(
+        "SELECT 1 FROM metrics INDEXED BY idx_metrics_unbackfilled_name "
+        "WHERE series_id IS NULL LIMIT 1"
+    ).fetchone():
+        backfill_metric_series(
+            conn,
+            batch_size=SERIES_BACKFILL_BATCH_SIZE,
+            commit_each_batch=True,
+            max_batches=SERIES_BACKFILL_MAX_BATCHES,
+        )
     # Keep the legacy metrics table and series identities intact. Append only on
     # insert or revision, never on an identical retry.
     conn.execute("""
@@ -1125,6 +1124,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     init_historical_context_schema(conn)
     init_texas_grid_schema(conn)
     init_external_context_schema(conn)
+    diagnostic_rollup.install(conn)
 
 
 def get_db() -> sqlite3.Connection:
@@ -1664,6 +1664,10 @@ def ingest_metrics(conn, payload, current_ts=None):
                             (int(existing[2]), int(existing[2]))
                         )
                 else:
+                    if inserted == 0:
+                        # BEGIN IMMEDIATE excludes other writers. Count this batch
+                        # once to avoid one SQLite subjournal write per sample.
+                        conn.execute("UPDATE diagnostic_totals SET batching=1")
                     cur = conn.execute(
                         """
                         INSERT INTO metrics
@@ -1702,6 +1706,8 @@ def ingest_metrics(conn, payload, current_ts=None):
                 for dependency in new_internal_dependencies:
                     changes[dependency].append((int(ts), int(ts)))
                 changes[f"series:{series_id}"].append((int(ts), int(ts)))
+        if inserted:
+            conn.execute("UPDATE diagnostic_totals SET n=n+?, batching=0", (inserted,))
         mark_demand_history_changes(conn, historical_demand_timestamps)
         conn.commit()
     except Exception:
@@ -2252,179 +2258,6 @@ def transform_series(points, bucket_seconds=None, seasonal_period=None):
     return output
 
 
-class Cache:
-    def __init__(self, ttl_seconds: int, max_entries: int = CACHE_MAX_ENTRIES):
-        self.ttl = ttl_seconds
-        self.max_entries = max(1, max_entries)
-        self.data = OrderedDict()
-        self.lock = threading.Lock()
-        self.hits = 0
-        self.misses = 0
-        self.generation = 0
-        self.counters = Counter()
-        self.pools = {name: OrderedDict() for name in ("history", "live", "other")}
-        self.diagnostics = performance.Diagnostics()
-
-    @staticmethod
-    def _pool(key):
-        if key.startswith("plot:"):
-            return "live"
-        if key.startswith(("tile:", "bundle:", "series_chunk:", "chunk:")):
-            return "history"
-        return "other"
-
-    def _touch(self, key):
-        self.data.move_to_end(key)
-        pool = self.pools[self._pool(key)]
-        pool[key] = None
-        pool.move_to_end(key)
-
-    def _drop(self, key):
-        del self.data[key]
-        self.pools[self._pool(key)].pop(key, None)
-
-    def _trim(self):
-        # Each pool can borrow unused capacity. Evict from the pool furthest
-        # over its proportional budget without scanning every entry.
-        if len(self.data) <= self.max_entries:
-            return
-        if self.max_entries < 16:
-            self._drop(next(iter(self.data)))
-            return
-        weights = {"history": 0.40, "live": 0.45, "other": 0.15}
-        pool = max(weights, key=lambda name: len(self.pools[name]) / weights[name])
-        self._drop(next(iter(self.pools[pool])))
-        self.counters[pool + "_evictions"] += 1
-
-    def get(self, key):
-        now = time.time()
-        with self.lock:
-            entry = self.data.get(key)
-            if not entry:
-                self.counters[self._pool(key) + "_misses"] += 1
-                self.misses += 1
-                return None
-            expires_at, value, _dependencies, _ranges, _category = entry
-            if expires_at < now:
-                self._drop(key)
-                self.counters[self._pool(key) + "_misses"] += 1
-                self.misses += 1
-                return None
-            self._touch(key)
-            self.counters[self._pool(key) + "_hits"] += 1
-            self.hits += 1
-            return value
-
-    def set(
-        self,
-        key,
-        value,
-        dependencies=None,
-        ranges=None,
-        ttl_seconds=None,
-        category="generic",
-    ):
-        expires_at = time.time() + (ttl_seconds if ttl_seconds is not None else self.ttl)
-        with self.lock:
-            self.data[key] = (
-                expires_at,
-                value,
-                frozenset(dependencies or []),
-                dict(ranges or {}),
-                category,
-            )
-            self._touch(key)
-            self._trim()
-
-    def snapshot_generation(self):
-        with self.lock:
-            return self.generation
-
-    def set_if_generation(
-        self,
-        key,
-        value,
-        expected_generation,
-        dependencies=None,
-        ranges=None,
-        ttl_seconds=None,
-        category="generic",
-    ):
-        expires_at = time.time() + (ttl_seconds if ttl_seconds is not None else self.ttl)
-        with self.lock:
-            if self.generation != expected_generation:
-                return False
-            self.data[key] = (
-                expires_at,
-                value,
-                frozenset(dependencies or []),
-                dict(ranges or {}),
-                category,
-            )
-            self._touch(key)
-            self._trim()
-            return True
-
-    def invalidate(self, dependencies):
-        targets = set(dependencies)
-        if not targets:
-            return
-        with self.lock:
-            self.generation += 1
-            keys = [
-                key
-                for key, (_expires, _value, entry_dependencies, _ranges, _category) in self.data.items()
-                if targets.intersection(entry_dependencies)
-            ]
-            for key in keys:
-                self._drop(key)
-
-    def invalidate_changes(self, changes):
-        if not changes:
-            return {"entries": 0, "tile_entries": 0}
-        with self.lock:
-            self.generation += 1
-            keys = []
-            tile_keys = []
-            for key, (_expires, _value, dependencies, ranges, _category) in self.data.items():
-                invalidate = False
-                for metric, changed_ranges in changes.items():
-                    if metric not in dependencies:
-                        continue
-                    cached_range = ranges.get(metric)
-                    if cached_range is None:
-                        invalidate = True
-                        break
-                    cached_start, cached_end = cached_range
-                    if any(
-                        changed_start <= cached_end and changed_end >= cached_start
-                        for changed_start, changed_end in changed_ranges
-                    ):
-                        invalidate = True
-                        break
-                if invalidate:
-                    keys.append(key)
-                    if _category.startswith("tile:"):
-                        tile_keys.append(key)
-            for key in keys:
-                self._drop(key)
-            return {"entries": len(keys), "tile_entries": len(tile_keys)}
-
-    def stats(self):
-        with self.lock:
-            total = self.hits + self.misses
-            return {
-                "entries": len(self.data),
-                "max_entries": self.max_entries,
-                "hits": self.hits,
-                "misses": self.misses,
-                "pools": dict(self.counters),
-                "hit_ratio": self.hits / total if total else 0.0,
-                "categories": dict(Counter(entry[4] for entry in self.data.values())),
-                "generation": self.generation,
-            }
-
-
 class SingleFlight:
     class Flight:
         def __init__(self):
@@ -2503,45 +2336,54 @@ class Handler(BaseHTTPRequestHandler):
     def _app_server(self) -> "Server":
         return cast("Server", self.server)
 
-    def _send_json(self, status, payload, cache_control=None, etag=False, extra_headers=None, etag_value=None):
-        body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        resolved_etag = f'"{etag_value}"' if etag_value else (f'"{hashlib.sha256(body).hexdigest()}"' if etag else None)
-        not_modified = bool(
-            resolved_etag and self.headers.get("If-None-Match") == resolved_etag
+    def _matches_etag(self, tag):
+        # If-None-Match uses weak comparison for GET/HEAD. A proxy may weaken
+        # validators after compression or combine tags from multiple caches.
+        if getattr(self, "command", "GET") not in ("GET", "HEAD"):
+            return False
+        condition = self.headers.get("If-None-Match", "").strip()
+        return condition == "*" or any(
+            candidate.strip() in (tag, "W/" + tag) for candidate in condition.split(",")
         )
+
+    def _send_bytes(self, status, body, kind, cache_control, *, etag_value=None,
+                    extra_headers=None, cdn_control=None, etag=True):
+        cache_control = cache_control if status == 200 and cache_control else "no-store"
+        tag = None
+        if etag and cache_control != "no-store":
+            tag = '"' + (etag_value or hashlib.sha256(body).hexdigest()) + '"'
+        not_modified = bool(tag and self._matches_etag(tag))
         self.send_response(304 if not_modified else status)
-        if resolved_etag:
-            self.send_header("ETag", resolved_etag)
+        self.send_header("Cache-Control", cache_control)
+        if cache_control in ("no-store", LIVE_CACHE_CONTROL):
+            self.send_header("CDN-Cache-Control", "no-store")
+        elif cdn_control:
+            self.send_header("CDN-Cache-Control", cdn_control)
+        if tag:
+            self.send_header("ETag", tag)
         for name, value in (extra_headers or {}).items():
             self.send_header(name, value)
         if self.path.startswith("/api/"):
             self._set_cors_headers()
         if not_modified:
-            if cache_control:
-                self.send_header("Cache-Control", cache_control)
             self.end_headers()
             return True
-        self.send_header("Content-Type", "application/json")
-        if cache_control:
-            self.send_header("Cache-Control", cache_control)
+        self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if getattr(self, "command", "GET") != "HEAD":
+            self.wfile.write(body)
         return False
+
+    def _send_json(self, status, payload, cache_control=None, etag=True, extra_headers=None, etag_value=None):
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return self._send_bytes(status, body, "application/json", cache_control,
+                                etag_value=etag_value, extra_headers=extra_headers, etag=etag)
 
     def _send_text(
         self, status, body, content_type="text/plain; charset=utf-8", cache_control=None
     ):
-        data = body.encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        if cache_control:
-            self.send_header("Cache-Control", cache_control)
-        if self.path.startswith("/api/"):
-            self._set_cors_headers()
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        return self._send_bytes(status, body.encode("utf-8"), content_type, cache_control)
 
     def _client_ip(self):
         if TRUST_PROXY:
@@ -2558,9 +2400,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _set_cors_headers(self):
         origin = self._get_origin()
+        self.send_header("Vary", "Origin")
         if origin and self._origin_allowed(origin):
             self.send_header("Access-Control-Allow-Origin", origin)
-            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Expose-Headers", "ETag")
 
     def _rate_limit(self, route_label, rpm):
         key = f"{self._client_ip()}:{route_label}"
@@ -3673,7 +3516,7 @@ class Handler(BaseHTTPRequestHandler):
                     app.cache.set_if_generation(key, result, generation, dependencies)
                 return result
             result, _ = app.singleflight.do((key, generation), build)
-            self._send_json(200, result, cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}")
+            self._send_json(200, result, cache_control="no-store")
             return
 
         if self.path == "/api/latest/batch":
@@ -3732,7 +3575,7 @@ class Handler(BaseHTTPRequestHandler):
                 app.cache.set_if_generation(key, payload_out, generation, dependencies)
                 return payload_out
             result, _ = app.singleflight.do((key, generation), latest)
-            self._send_json(200, result, cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}")
+            self._send_json(200, result, cache_control="no-store")
             return
 
         self._send_json(404, {"error": "not_found"}, cache_control="no-store")
@@ -3851,8 +3694,9 @@ class Handler(BaseHTTPRequestHandler):
         return payload_out, dependencies
 
     def do_HEAD(self):
-        if not social.serve(self, urlparse(self.path), WEB_DIR, get_db, TILE_CATALOG_BY_KEY):
-            self.send_error(404)
+        # Apply the same validation, rate limits and headers. _send_bytes
+        # suppresses the representation while preserving its Content-Length.
+        self.do_GET()
 
     def do_GET(self):
         parsed = urlparse(self.path)
@@ -4180,10 +4024,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(
                 200,
                 payload,
-                cache_control=(
-                    f"public, max-age={CACHE_CONTROL_MAX_AGE}, "
-                    f"s-maxage={RECENT_CACHE_TTL_SECONDS}, must-revalidate"
-                ),
+                cache_control=LIVE_CACHE_CONTROL,
                 etag=True,
                 extra_headers={"X-ERCOT-Cache": state},
             )
@@ -4924,10 +4765,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(
                 200,
                 payload,
-                cache_control=(
-                    f"public, max-age={CACHE_CONTROL_MAX_AGE}, "
-                    f"s-maxage={RECENT_CACHE_TTL_SECONDS}, must-revalidate"
-                ),
+                cache_control=LIVE_CACHE_CONTROL,
                 etag=True,
                 extra_headers={
                     "X-ERCOT-Cache": cache_state,
@@ -5276,14 +5114,15 @@ class Handler(BaseHTTPRequestHandler):
             if not self._rate_limit("correction_age", RATE_LIMIT_LATEST_RPM):
                 return
             cache_key = "correction-age"
+            generation = self._app_server().cache.snapshot_generation()
             cached = self._app_server().cache.get(cache_key)
             if cached is None:
                 cached = {"corrections": list_metric_correction_age(get_db())}
-                self._app_server().cache.set(cache_key, cached, {"correction-age"})
+                self._app_server().cache.set_if_generation(cache_key, cached, generation, {"correction-age"})
             self._send_json(
                 200,
                 cached,
-                cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}",
+                cache_control=LIVE_CACHE_CONTROL,
             )
             return
         if parsed.path == "/api/v1/series/chunk":
@@ -5326,20 +5165,9 @@ class Handler(BaseHTTPRequestHandler):
                 "rollup": rollup,
             }
             cache_key = self._cache_key("series_chunk", identity)
+            generation = self._app_server().cache.snapshot_generation()
             cached = self._app_server().cache.get(cache_key)
-            current = now_ts()
-            if end <= current - SEALED_HISTORY_AGE_SECONDS:
-                category = "sealed"
-                ttl_seconds = min(SEALED_CACHE_TTL_SECONDS, 300)
-                cache_control = "public, max-age=60, s-maxage=300, must-revalidate"
-            elif end <= current - 300:
-                category = "recent"
-                ttl_seconds = RECENT_CACHE_TTL_SECONDS
-                cache_control = "public, max-age=60, s-maxage=300, stale-while-revalidate=60"
-            else:
-                category = "live"
-                ttl_seconds = CACHE_TTL_SECONDS
-                cache_control = "public, max-age=5, s-maxage=15, stale-while-revalidate=30"
+            category, ttl_seconds, cache_control = historical_cache_policy(end)
             if cached is not None:
                 record_cache_metric(self._app_server(), "historical_chunk_hits")
                 self._send_json(
@@ -5362,9 +5190,10 @@ class Handler(BaseHTTPRequestHandler):
                 rollup,
             )
             payload_out = {**identity, "points": points}
-            self._app_server().cache.set(
+            self._app_server().cache.set_if_generation(
                 cache_key,
                 payload_out,
+                generation,
                 {metric},
                 ranges={metric: (start, end - 1)},
                 ttl_seconds=ttl_seconds,
@@ -5416,6 +5245,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self._rate_limit("source_health", RATE_LIMIT_STATUS_RPM):
                 return
             cache_key = "source-health"
+            generation = self._app_server().cache.snapshot_generation()
             cached = self._app_server().cache.get(cache_key)
             if cached is None:
                 sources = list_source_health(get_db())
@@ -5423,9 +5253,9 @@ class Handler(BaseHTTPRequestHandler):
                 for source in sources:
                     states[source["state"]] += 1
                 cached = {"sources": sources, "summary": dict(states), "as_of": now_ts()}
-                self._app_server().cache.set(cache_key, cached, {"source-health"})
+                self._app_server().cache.set_if_generation(cache_key, cached, generation, {"source-health"})
             self._send_json(
-                200, cached, cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}"
+                200, cached, cache_control=LIVE_CACHE_CONTROL
             )
             return
         if parsed.path == "/api/v1/point-history":
@@ -5548,13 +5378,14 @@ class Handler(BaseHTTPRequestHandler):
                 200,
                 {"events": events, "count": len(events), "limit": limit},
                 cache_control="no-store" if qs.get("active") == ["1"]
-                else f"public, max-age={CACHE_CONTROL_MAX_AGE}",
+                else LIVE_CACHE_CONTROL,
             )
             return
         if parsed.path == "/api/v1/overview":
             if not self._rate_limit("overview", RATE_LIMIT_STATUS_RPM):
                 return
             cache_key = "overview"
+            generation = self._app_server().cache.snapshot_generation()
             cached = self._app_server().cache.get(cache_key)
             if cached is None:
                 conn = get_db()
@@ -5589,13 +5420,14 @@ class Handler(BaseHTTPRequestHandler):
                         for row in recent_events
                     ],
                 }
-                self._app_server().cache.set(
+                self._app_server().cache.set_if_generation(
                     cache_key,
                     cached,
+                    generation,
                     {"overview", "source-health", "events", *overview_metrics},
                 )
             self._send_json(
-                200, cached, cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}"
+                200, cached, cache_control=LIVE_CACHE_CONTROL
             )
             return
         if parsed.path == "/api/v1/ranking":
@@ -5627,19 +5459,20 @@ class Handler(BaseHTTPRequestHandler):
                     snapshot = settlement_snapshot(get_db(), now)
                     app.cache.set_if_generation(key, snapshot, generation, {metric}, ttl_seconds=30)
                 self._send_json(200, {**snapshot, "rows": snapshot["rows"][:limit]},
-                                cache_control="public, max-age=30")
+                                cache_control=LIVE_CACHE_CONTROL)
                 return
             cache_key = self._cache_key(
                 "ranking",
                 {"metric": metric, "tag_prefix": tag_prefix, "limit": limit},
             )
+            generation = self._app_server().cache.snapshot_generation()
             cached = self._app_server().cache.get(cache_key)
             if cached is None:
                 rows = self._latest_by_tag(get_db(), metric, tag_prefix, limit)
                 cached = {"metric": metric, "rows": rows, "as_of": now_ts()}
-                self._app_server().cache.set(cache_key, cached, {metric})
+                self._app_server().cache.set_if_generation(cache_key, cached, generation, {metric})
             self._send_json(
-                200, cached, cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}"
+                200, cached, cache_control=LIVE_CACHE_CONTROL
             )
             return
         if parsed.path == "/api/status":
@@ -5680,22 +5513,23 @@ class Handler(BaseHTTPRequestHandler):
                 return
             tags = normalize_tags(qs.get("tag", []))
             cache_key = self._cache_key("latest", {"metric": metric, "tags": tags})
+            generation = self._app_server().cache.snapshot_generation()
             cached = self._app_server().cache.get(cache_key)
             if cached is not None:
                 self._send_json(
                     200,
                     cached,
-                    cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}",
+                    cache_control=LIVE_CACHE_CONTROL,
                 )
                 return
             conn = get_db()
             point = self._latest_query(conn, metric, tags)
             payload_out = {"metric": metric, "point": point}
-            self._app_server().cache.set(cache_key, payload_out, {metric})
+            self._app_server().cache.set_if_generation(cache_key, payload_out, generation, {metric})
             self._send_json(
                 200,
                 payload_out,
-                cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}",
+                cache_control=LIVE_CACHE_CONTROL,
             )
             return
         if parsed.path == "/api/series":
@@ -5745,12 +5579,13 @@ class Handler(BaseHTTPRequestHandler):
                     "rollup": rollup,
                 },
             )
+            generation = self._app_server().cache.snapshot_generation()
             cached = self._app_server().cache.get(cache_key)
             if cached is not None:
                 self._send_json(
                     200,
                     cached,
-                    cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}",
+                    cache_control=LIVE_CACHE_CONTROL,
                 )
                 return
             conn = get_db()
@@ -5798,24 +5633,28 @@ class Handler(BaseHTTPRequestHandler):
                     ),
                 },
             }
-            self._app_server().cache.set(cache_key, payload_out, {metric})
+            self._app_server().cache.set_if_generation(cache_key, payload_out, generation, {metric})
             self._send_json(
                 200,
                 payload_out,
-                cache_control=f"public, max-age={CACHE_CONTROL_MAX_AGE}",
+                cache_control=LIVE_CACHE_CONTROL,
             )
             return
 
-        path = parsed.path
+        self._serve_static(parsed.path)
+
+    def _serve_static(self, path):
         if path == "/":
             path = "/index.html"
-        fs_path = os.path.normpath(os.path.join(WEB_DIR, path.lstrip("/")))
-        if not fs_path.startswith(WEB_DIR):
+        root = Path(WEB_DIR).resolve()
+        target = (root / path.lstrip("/")).resolve()
+        if root not in target.parents:
             self._send_text(403, "forbidden")
             return
-        if not os.path.exists(fs_path) or os.path.isdir(fs_path):
+        if not target.is_file():
             self._send_text(404, "not_found")
             return
+        fs_path = str(target)
         content_type, _encoding = mimetypes.guess_type(fs_path)
         if content_type is None:
             content_type = "text/plain; charset=utf-8"
@@ -5825,17 +5664,11 @@ class Handler(BaseHTTPRequestHandler):
             "image/svg+xml",
         }:
             content_type = f"{content_type}; charset=utf-8"
-        with open(fs_path, "rb") as f:
-            data = f.read()
-        self.send_response(200)
-        self.send_header("Content-Type", content_type)
-        if path.startswith("/assets/"):
-            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
-        elif path == "/index.html":
-            self.send_header("Cache-Control", "no-cache")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        # Only canonical Vite fingerprinted filenames can outlive a release.
+        fingerprinted = re.fullmatch(r"/assets/[\w.-]+-[A-Za-z0-9_-]{8,}\.[a-zA-Z0-9]+", path)
+        policy = "public, max-age=31536000, immutable" if fingerprinted else "no-cache"
+        self._send_bytes(200, target.read_bytes(), content_type, policy,
+                         cdn_control=None if fingerprinted else "no-store")
 
     def do_OPTIONS(self):
         if not self.path.startswith("/api/"):
@@ -5847,19 +5680,22 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_response(204)
         self._set_cors_headers()
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-API-Key")
+        self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-API-Key, If-None-Match")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
 
 
 def diagnostic_counts():
-    with closing(sqlite3.connect(Path(DB_PATH).resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+    # Only called by Diagnostics' single background worker. Never create a
+    # missing file. The occasional reconciliation needs a writable connection.
+    with closing(sqlite3.connect(Path(DB_PATH).resolve().as_uri() + "?mode=rw", uri=True)) as conn:
         start = time.monotonic()
-        rows = conn.execute("SELECT COUNT(*) FROM metrics").fetchone()[0]
+        rows, missing, verified_at = diagnostic_rollup.snapshot(conn, now_ts())
         counted = time.monotonic()
-        readiness = normalized_series_readiness(conn)
+        readiness = normalized_series_readiness(conn, missing=missing)
         return {"rows": rows, "normalized_series": readiness, "counts_as_of": now_ts(),
+                "counts_verified_at": verified_at,
                 "count_ms": round((counted - start) * 1000),
                 "coverage_ms": round((time.monotonic() - counted) * 1000)}
 

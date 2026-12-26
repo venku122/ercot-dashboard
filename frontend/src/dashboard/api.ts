@@ -1,4 +1,5 @@
 import { seriesKey } from "./chart-config";
+import { loadBundle, readPlot, savePlot } from "./chart-storage";
 import { CanonicalUrlCache } from "./canonical-url-cache";
 import { alignComparisonForMode, compareWindow } from "./compare";
 import { deriveSeries } from "./derived";
@@ -624,12 +625,12 @@ async function loadFixedSeriesFromTiles(
       try {
         const bundle = await bundleCache.get(
           path,
-          async (shared) => {
-            const raw = await fetchJson<unknown>(path, { method: "GET" }, shared);
-            if (!Array.isArray(raw) || raw.length !== requests.length)
-              throw new Error("invalid_bundle");
-            return requests.map((req, i) => parseTileResult(raw[i], req, entry));
-          },
+          (shared) =>
+            loadBundle(path, shared, (raw) => {
+              if (!Array.isArray(raw) || raw.length !== requests.length)
+                throw new Error("invalid_bundle");
+              return requests.map((req, i) => parseTileResult(raw[i], req, entry));
+            }),
           signal,
           RECENT_TILE_CACHE_TTL_MS,
         );
@@ -851,6 +852,18 @@ export async function loadSeries(
       }
     }
   }
+  const persisted = new Map<string, Map<string, Point[]>>();
+  await Promise.all(
+    queries.map(async (query) => {
+      if (query.known?.length || query.rollup || time.rangeSeconds > 32 * 86400) return;
+      const plot = await readPlot(query.id, time.rangeSeconds);
+      if (plot) {
+        persisted.set(query.id, plot);
+        query.known = [...plot.keys()];
+      }
+    }),
+  );
+  signal.throwIfAborted();
   const response = await fetchJson<{ series: SeriesResult[] }>(
     "/api/series/batch",
     {
@@ -869,8 +882,15 @@ export async function loadSeries(
       const current = byId.get(`${key}:current`);
       const comparisonResult = byId.get(`${key}:compare`);
       const previous = previousData.get(key);
-      const blocks = restoreBlocks(current, previous?.blocks);
-      const comparisonBlocks = restoreBlocks(comparisonResult, previous?.comparisonBlocks);
+      const restore = (result: SeriesResult | undefined, prior?: Map<string, Point[]>) => {
+        if (!result) return;
+        const candidates = persisted.get(result.id) ?? prior;
+        const confirmed = restoreBlocks(result, candidates);
+        savePlot(result.id, time.rangeSeconds, confirmed, candidates);
+        return confirmed;
+      };
+      const blocks = restore(current, previous?.blocks);
+      const comparisonBlocks = restore(comparisonResult, previous?.comparisonBlocks);
       // The ordered manifest replaces the full prior coverage, including
       // corrected buckets and newly empty ranges. Never splice different LODs.
       const points = projectedPoints(current, blocks);
