@@ -2829,6 +2829,28 @@ class HttpQueryBoundsTests(unittest.TestCase):
             selector["buckets"][0]["state"]["value_sum"], expected_fuel_total
         )
 
+    def test_grouped_chunk_preserves_utc_boundaries_and_work_limits(self):
+        _, headers = self.invoke("GET", "/api/v2/tile-catalog")
+        self.assertEqual(headers["X-ERCOT-Chunk-Group"], "16")
+        conn = sqlite3.connect(server.DB_PATH)
+        conn.executemany("""
+            INSERT INTO metrics (metric_name,ts,value,interval,metric_type,tags)
+            VALUES ('fixture.groups', ?, ?, 300, 'gauge', '[]')
+        """, [(ts, value) for value, ts in enumerate([86400, 172799, 172800, 172801, 259200])])
+        conn.commit()
+        conn.close()
+        path = "/api/v1/series/chunk?metric=fixture.groups&chunk_seconds=86400"
+        for mode in ("average", "minmax"):
+            url = path + "&resolution=317&aggregation=" + mode
+            first, _ = self.invoke("GET", url + "&start=86400&end=172800")
+            second, _ = self.invoke("GET", url + "&start=172800&end=259200")
+            group, _ = self.invoke("GET", url + "&start=86400&end=259200&count=2")
+            self.assertEqual(group["points"], first["points"] + second["points"])
+            self.assertTrue(second["points"])
+        for suffix in ("count=17&end=1555200&resolution=900", "count=2&end=259200&resolution=1",
+                       "count=2&end=172800&resolution=317"):
+            self.invoke("GET", path + "&start=86400&" + suffix, expected_status=400)
+
     def test_canonical_chunk_has_strong_etag_and_returns_304(self):
         conn = sqlite3.connect(server.DB_PATH)
         conn.execute(
