@@ -657,7 +657,8 @@ export function App() {
   const [light, setLight] = useState(false);
   const [clockMs, setClockMs] = useState(() => Date.now());
   const [loading, setLoading] = useState(false);
-  const [requestError, setRequestError] = useState<string | null>(null);
+  const [chartErrors, setChartErrors] = useState<Map<string, string>>(new Map());
+  const requestError = chartErrors.values().next().value ?? null;
   const [requestRevision, setRequestRevision] = useState(0);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => {
     const collapsed = initiallyCollapsedGroups(initialMobile);
@@ -815,6 +816,7 @@ export function App() {
       requestGenerationRef.current += 1;
       loadedChartContextRef.current = loadContext;
       loadedChartIdsRef.current.clear();
+      setChartErrors(new Map());
     }
     const requestGeneration = requestGenerationRef.current;
     // Serialize visibility batches. New placements reuse completed data and wait
@@ -849,7 +851,6 @@ export function App() {
     for (const chart of requestedCharts) loadedChartIdsRef.current.add(loadKey(chart));
     historyControllers.current.add(controller);
     setLoading(true);
-    setRequestError(null);
     const realtime =
       selectedView !== "overview" &&
       requestedCharts.some((chart) => chart.id === "capacity-headroom");
@@ -900,7 +901,12 @@ export function App() {
           return;
         // Keep failed keys attempted for this generation. Explicit retry or a
         // new window invalidates them; the visibility queue must not hot-loop.
-        setRequestError(error instanceof Error ? error.message : String(error));
+        setChartErrors((current) => {
+          const next = new Map(current);
+          for (const chart of requestedCharts)
+            next.set(chart.id, error instanceof Error ? error.message : String(error));
+          return next;
+        });
       })
       .finally(() => {
         historyControllers.current.delete(controller);
@@ -1216,7 +1222,7 @@ export function App() {
     if (alert.action === "review-operations") setMobileDialog("events");
     else if (alert.action === "review-diagnostics") setMobileDialog("sources");
     else {
-      setRequestError(null);
+      setChartErrors(new Map());
       setRequestRevision((current) => current + 1);
       void retryOverview();
     }
@@ -1288,7 +1294,7 @@ export function App() {
         onVisibilityChange={setChartVisible}
         onZoom={onZoom}
         presentation={presentation}
-        requestError={effectiveRequestError}
+        requestError={chartErrors.get(chart.id) ?? null}
         seriesData={selectedView === "overview" ? overviewSeriesData : seriesData}
         sourceHealth={chart.sourceId ? (healthById.get(chart.sourceId) ?? null) : null}
         time={seriesTime}

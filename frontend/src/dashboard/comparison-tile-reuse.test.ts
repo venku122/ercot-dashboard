@@ -117,16 +117,26 @@ function tileResponse(url: string, entries: readonly CatalogEntry[]) {
   };
 }
 
-function installFixture(entries: readonly CatalogEntry[], calls: FetchCall[]) {
+function installFixture(
+  entries: readonly CatalogEntry[],
+  calls: FetchCall[],
+  grouped = false,
+  reject = false,
+) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
       calls.push({ method, url });
-      if (url === "/api/v2/tile-catalog") return jsonResponse(catalog(entries));
+      if (url === "/api/v2/tile-catalog") {
+        const response = jsonResponse(catalog(entries));
+        if (grouped) response.headers.set("X-ERCOT-Chunk-Group", "16");
+        return response;
+      }
       if (url.startsWith("/api/v2/tiles/")) return jsonResponse(tileResponse(url, entries));
       if (url.startsWith("/api/v1/series/chunk?")) {
+        if (reject) return new Response("rate limit", { status: 429 });
         const parsed = new URL(url, "https://example.test");
         const start = Number(parsed.searchParams.get("start"));
         const end = Number(parsed.searchParams.get("end"));
@@ -134,7 +144,10 @@ function installFixture(entries: readonly CatalogEntry[], calls: FetchCall[]) {
           aggregation: parsed.searchParams.get("aggregation"),
           end,
           metric: parsed.searchParams.get("metric"),
-          points: [[start, 5]],
+          points: Array.from({ length: Number(parsed.searchParams.get("count") ?? 1) }, (_, i) => [
+            start + i * DAY,
+            5,
+          ]),
           resolution: Number(parsed.searchParams.get("resolution")),
           start,
           tags: parsed.searchParams.getAll("tag"),
@@ -201,6 +214,31 @@ describe("comparison tiles and canonical application reuse", () => {
     expect(result.get("contract:physical")?.compare.map(([timestamp]) => timestamp)).toEqual(
       result.get("contract:physical")?.points.map(([timestamp]) => timestamp),
     );
+  });
+
+  it("groups 30 unsupported days without changing points or repeating rejected requests", async () => {
+    const calls: FetchCall[] = [];
+    const load = () =>
+      loadSeries(
+        [chart("unsupported", "fixture.unsupported")],
+        fixedTime(AUGUST_1, AUGUST_1 + 30 * DAY),
+        "none",
+        DAY,
+        new AbortController().signal,
+      );
+    installFixture([catalogEntry()], calls);
+    const prior = await load();
+    expect(calls).toHaveLength(31);
+    calls.length = 0;
+    installFixture([catalogEntry()], calls, true);
+    expect(await load()).toEqual(prior);
+    expect(calls).toHaveLength(3);
+    expect(calls[1]?.url).toContain("count=16");
+    expect(calls[2]?.url).toContain("count=14");
+    calls.length = 0;
+    installFixture([catalogEntry()], calls, true, true);
+    await expect(load()).rejects.toThrow("429");
+    expect(calls).toHaveLength(3);
   });
 
   it("keeps unsupported fixed comparison fallback on v1 chunk GETs, never POST", async () => {

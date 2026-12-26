@@ -3834,6 +3834,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(
                 200,
                 tile_catalog_payload(),
+                extra_headers={"X-ERCOT-Chunk-Group": "16"},
                 cache_control="public, max-age=300, s-maxage=3600, must-revalidate",
                 etag=True,
             )
@@ -5132,6 +5133,7 @@ class Handler(BaseHTTPRequestHandler):
             metric = (qs.get("metric") or [None])[0]
             start = parse_timestamp((qs.get("start") or [None])[0])
             end = parse_timestamp((qs.get("end") or [None])[0])
+            count = parse_positive_int((qs.get("count") or ["1"])[0])
             chunk_seconds = parse_positive_int((qs.get("chunk_seconds") or [None])[0])
             resolution = parse_positive_int((qs.get("resolution") or [None])[0])
             tags = normalize_tags(qs.get("tag", []))
@@ -5143,9 +5145,11 @@ class Handler(BaseHTTPRequestHandler):
                 or end is None
                 or chunk_seconds not in (3600, 86400)
                 or start % chunk_seconds != 0
-                or end != start + chunk_seconds
+                or not count or count > 16
+                or end != start + chunk_seconds * count
                 or resolution is None
                 or resolution > chunk_seconds
+                or (count > 1 and chunk_seconds * count > resolution * 2400)
                 or aggregation not in ("average", "minmax")
                 or rollup not in (None, "sum")
             ):
@@ -5179,16 +5183,14 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return
             started = time.perf_counter()
-            points = self._series_query(
-                get_db(),
-                metric,
-                start,
-                end - 1,
-                tags,
-                resolution,
-                aggregation,
-                rollup,
-            )
+            # Keep bucket boundaries and extrema identical to individual GETs.
+            points = []
+            conn = get_db()
+            for left in range(start, end, chunk_seconds):
+                points.extend(self._series_query(
+                    conn, metric, left, left + chunk_seconds - 1,
+                    tags, resolution, aggregation, rollup,
+                ))
             payload_out = {**identity, "points": points}
             self._app_server().cache.set_if_generation(
                 cache_key,
@@ -5200,7 +5202,7 @@ class Handler(BaseHTTPRequestHandler):
                 category=category,
             )
             record_cache_metric(self._app_server(), "historical_chunk_misses")
-            record_cache_metric(self._app_server(), "query_executions")
+            record_cache_metric(self._app_server(), "query_executions", count)
             record_cache_metric(
                 self._app_server(), "query_seconds", time.perf_counter() - started
             )

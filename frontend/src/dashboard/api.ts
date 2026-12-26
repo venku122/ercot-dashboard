@@ -140,7 +140,8 @@ const CATALOG_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
 const RECENT_TILE_CACHE_TTL_MS = 30 * 1_000;
 const SEALED_TILE_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
 let bundleCache = new CanonicalUrlCache<TileResult[]>(96);
-let catalogCache = new CanonicalUrlCache<unknown>(4);
+type CatalogResponse = { catalog: unknown; grouped: boolean };
+let catalogCache = new CanonicalUrlCache<CatalogResponse>(4);
 let tileCache = new CanonicalUrlCache<TileResult>(512);
 let cacheFetchIdentity: typeof fetch | null = null;
 let catalogFingerprint: string | null = null;
@@ -149,7 +150,7 @@ export function resetCanonicalApiCachesForTests(): void {
   catalogCache.clear();
   tileCache.clear();
   bundleCache.clear();
-  catalogCache = new CanonicalUrlCache<unknown>(4);
+  catalogCache = new CanonicalUrlCache<CatalogResponse>(4);
   tileCache = new CanonicalUrlCache<TileResult>(512);
   cacheFetchIdentity = null;
   catalogFingerprint = null;
@@ -292,6 +293,7 @@ function assertCachedTileContext(
 export function canonicalChunkUrl({
   aggregation = "average",
   chunkSeconds,
+  count,
   end,
   metric,
   resolution,
@@ -301,6 +303,7 @@ export function canonicalChunkUrl({
 }: {
   aggregation?: "average" | "minmax";
   chunkSeconds: 3600 | 86400;
+  count?: number;
   end: number;
   metric: string;
   resolution: number;
@@ -316,6 +319,7 @@ export function canonicalChunkUrl({
     resolution: String(Math.round(resolution)),
     start: String(Math.round(start)),
   });
+  if (count && count > 1) params.set("count", String(count));
   if (rollup) params.set("rollup", rollup);
   for (const tag of [...new Set(tags)].sort()) params.append("tag", tag);
   return `/api/v1/series/chunk?${params.toString()}`;
@@ -421,6 +425,34 @@ async function loadFixedSeriesFromChunks(
   return output;
 }
 
+function groupedWindows(
+  start: number,
+  end: number,
+  current: number,
+  resolution: number,
+  grouped: boolean,
+) {
+  const windows = historicalChunkWindows(start, end, current);
+  const groups: Array<(typeof windows)[number] & { count: number }> = [];
+  for (const window of windows) {
+    const last = groups.at(-1);
+    if (
+      grouped &&
+      last &&
+      last.end === window.start &&
+      last.chunkSeconds === window.chunkSeconds &&
+      last.count < 16 &&
+      window.end - last.start <= 2400 * resolution
+    ) {
+      last.count++;
+      last.end = window.end;
+    } else groups.push({ ...window, count: 1 });
+  }
+  return groups;
+}
+
+class ChunkRequestError extends Error {}
+
 async function loadFixedPhysicalSeriesFromChunks(
   chart: ChartDefinition,
   series: ChartDefinition["series"][number],
@@ -428,6 +460,7 @@ async function loadFixedPhysicalSeriesFromChunks(
   compare: CompareMode,
   customCompareSeconds: number,
   signal: AbortSignal,
+  grouped = false,
 ): Promise<LoadedSeries> {
   if (!series.metric) throw new Error("physical_series_metric_required");
   const comparison = compareWindow(compare, time, customCompareSeconds);
@@ -440,7 +473,7 @@ async function loadFixedPhysicalSeriesFromChunks(
       : [{ id: "compare", start: comparison.start, end: comparison.end }]),
   ].map((planned) => ({
     ...planned,
-    urls: historicalChunkWindows(planned.start, planned.end, current).map((window) =>
+    urls: groupedWindows(planned.start, planned.end, current, resolution, grouped).map((window) =>
       canonicalChunkUrl({
         aggregation: chart.spikeCritical ? "minmax" : "average",
         ...window,
@@ -453,7 +486,12 @@ async function loadFixedPhysicalSeriesFromChunks(
   }));
   const chunkByUrl = new Map<string, ChunkResult>();
   await mapWithConcurrency([...new Set(plans.flatMap((plan) => plan.urls))], 8, async (url) => {
-    chunkByUrl.set(url, await fetchJson<ChunkResult>(url, { method: "GET" }, signal));
+    try {
+      chunkByUrl.set(url, await fetchJson<ChunkResult>(url, { method: "GET" }, signal));
+    } catch (error) {
+      if (isAbortError(error, signal)) throw error;
+      throw new ChunkRequestError(String(error));
+    }
   });
   const pointsFor = (plan: (typeof plans)[number]) =>
     mergePoints(
@@ -529,14 +567,20 @@ async function loadFixedSeriesFromTiles(
   signal: AbortSignal,
 ): Promise<Map<string, LoadedSeries>> {
   resetCachesForChangedTransport();
-  const catalog = parseTileCatalog(
-    await catalogCache.get(
-      "/api/v2/tile-catalog",
-      (sharedSignal) => fetchJson<unknown>("/api/v2/tile-catalog", { method: "GET" }, sharedSignal),
-      signal,
-      CATALOG_CACHE_TTL_MS,
-    ),
+  const response = await catalogCache.get(
+    "/api/v2/tile-catalog",
+    async (sharedSignal) => {
+      const result = await fetch("/api/v2/tile-catalog", { method: "GET", signal: sharedSignal });
+      if (!result.ok) throw new Error("catalog unavailable");
+      return {
+        catalog: (await result.json()) as unknown,
+        grouped: result.headers?.get("X-ERCOT-Chunk-Group") === "16",
+      };
+    },
+    signal,
+    CATALOG_CACHE_TTL_MS,
   );
+  const catalog = parseTileCatalog(response.catalog);
   const nextCatalogFingerprint = JSON.stringify(catalog);
   if (catalogFingerprint !== null && catalogFingerprint !== nextCatalogFingerprint) {
     tileCache.clear();
@@ -752,6 +796,7 @@ async function loadFixedSeriesFromTiles(
           compare,
           customCompareSeconds,
           signal,
+          response.grouped,
         )),
     );
   }
@@ -805,7 +850,7 @@ export async function loadSeries(
     try {
       return await loadFixedSeriesFromTiles(charts, time, compare, customCompareSeconds, signal);
     } catch (error) {
-      if (isAbortError(error, signal)) throw error;
+      if (isAbortError(error, signal) || error instanceof ChunkRequestError) throw error;
       // Preserve compatibility while an older receiver is still serving production.
       return compare === "none"
         ? await loadFixedSeriesFromChunks(charts, time, signal)

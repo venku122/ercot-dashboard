@@ -1329,3 +1329,21 @@ import { verifyLayout } from "./layout-flow";
 test("favorite chart order and opt-in alert settings survive reload @responsive @mobile-core", async ({
   page,
 }) => verifyLayout(page));
+
+test("a later rate-limited chart does not obscure loaded fuel mix", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 480 });
+  await installApi(page);
+  await page.route("**/api/series/batch", async (route) => {
+    if (route.request().postData()?.includes('"id":"storage:')) {
+      await route.fulfill({ status: 429, body: "rate limited" });
+    } else await route.fallback();
+  });
+  await page.goto("/?view=generation&live=1&range=2592000");
+  const fuel = page.locator('[data-chart-id="fuel-mix"]');
+  await expect(fuel.locator("canvas")).toHaveAttribute("data-chart-ready", "true");
+  const storage = page.locator('[data-chart-id="storage"]');
+  await storage.scrollIntoViewIfNeeded();
+  await expect(storage.getByText("Temporarily unavailable…")).toBeVisible();
+  await expect(fuel.getByText(/Temporarily unavailable/)).toHaveCount(0);
+  await expect(fuel.locator("canvas")).toHaveAttribute("data-chart-ready", "true");
+});
