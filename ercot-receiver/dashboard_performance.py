@@ -1,4 +1,5 @@
 """Bounded live window projections and process-local performance diagnostics."""
+import bisect
 import gzip
 import hashlib
 import json
@@ -69,21 +70,36 @@ def live_window(app, query, statistics, metric, tags, start, end, step, mode, pr
     parts = []
     for boundary in range(start // width * width, end + 1, width):
         left, right = max(start, boundary), min(end, boundary + width - 1)
-        key = "plot:" + json.dumps([metric, tags, left, right, mode, step])
+        # The leading boundary moves every refresh. Reuse its aligned raw
+        # observations and clip BEFORE projecting so extrema, energy and
+        # counts never include observations outside the requested interval.
+        # Bound extra SQL work on long, high-frequency requests.
+        leading = left > boundary and right == boundary + width - 1 and width <= 7200
+        complete = right - left + 1 == width
+        if leading:
+            key = "plot:raw:" + json.dumps([metric, tags, boundary, right])
+        else:
+            prefix = "plot:" if complete else "plot:edge:"
+            key = prefix + json.dumps([metric, tags, left, right, mode, step])
         cached = app.cache.get(key)
         if cached is None:
             generation = app.cache.snapshot_generation()
 
             def build():
-                rows = query(left, right)
-                value = project(rows, step, mode, statistics)
-                app.cache.set_if_generation(
-                    key, value, generation, {metric}, {metric: (left, right)},
-                    ttl_seconds=1800 if right - left + 1 == width else 45,
-                    category="live:interior" if right - left + 1 == width else "live:edge",
-                )
+                first = boundary if leading else left
+                rows = query(first, right)
+                value = rows if leading else project(rows, step, mode, statistics)
+                if not leading or len(rows) <= 7200:
+                    app.cache.set_if_generation(
+                        key, value, generation, {metric}, {metric: (first, right)},
+                        ttl_seconds=3600 if complete or leading else 45,
+                        category="live:raw" if leading else "live:interior" if complete else "live:edge",
+                    )
                 return value
             cached, _ = app.singleflight.do((key, generation), build)
+        if leading:
+            index = bisect.bisect_left(cached, left, key=lambda row: row[0])
+            cached = project(cached[index:], step, mode, statistics)
         parts.append(cached)
     blocks = [{"id": digest, **({} if digest in known else {"points": points})}
               for points, digest, *_ in parts if points]
@@ -197,18 +213,23 @@ def bundle(handler, parsed, catalog, spans):
         cached, _ = app.singleflight.do((key, generation), build)
     digest, body = cached
     if not expected:
-        handler.send_response(302)
-        handler.send_header("Location", f"{parsed.path}/{digest}.json.gz")
+        # A client retaining the verified bundle can cheaply check for corrections.
+        # Never cache the redirect, which would pin the old revision.
+        tag = f'"{digest}"'
+        unchanged = handler._matches_etag(tag)
+        handler.send_response(304 if unchanged else 302)
+        handler.send_header("ETag", tag)
         handler.send_header("Cache-Control", "no-store")
-        handler.send_header("Content-Length", "0")
+        handler.send_header("CDN-Cache-Control", "no-store")
+        handler._set_cors_headers()
+        if not unchanged:
+            handler.send_header("Location", f"{parsed.path}/{digest}.json.gz")
+            handler.send_header("Content-Length", "0")
         handler.end_headers()
         return
     if expected != digest:
         return error(409)
-    handler.send_response(200)
-    handler.send_header("Content-Type", "application/json")
-    handler.send_header("Content-Encoding", "gzip")
-    handler.send_header("Cache-Control", "public, max-age=31536000, immutable")
-    handler.send_header("Content-Length", str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
+    handler._send_bytes(
+        200, body, "application/json", "public, max-age=31536000, immutable",
+        etag_value=digest, extra_headers={"Content-Encoding": "gzip"},
+    )

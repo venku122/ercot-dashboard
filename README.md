@@ -134,6 +134,18 @@ The complete source inventory, exact current payload shapes, cadence, timestamp 
 - The **ERCOT public heartbeat** workflow runs outside the host every 15 minutes, subject to Actions scheduling. It checks dashboard availability, the age of the health response, and all 16 production feeds, including the five hourly publication checks. Three failed checks 30 seconds apart fail the run. Run `python3 scripts/check_ercot_health.py` or dispatch the workflow to verify recovery. GitHub notification settings control delivery. Check scheduled workflow status after repository inactivity.
 - `GET /api/v1/events?active=1` selects active alert records independently of the chart range. Open-ended operations notices must have been observed within 15 minutes. An explicit end time takes precedence. The headline ignores notification drills and recognizes same-key cancellations, exact ERCOT cancellation references and paired emergency base point deactivation. Other free-text changes require review. Chart history is preserved.
 
+## Cache operation
+
+The receiver defaults to 1,024 entries (`CACHE_MAX_ENTRIES`) and 64 MiB of estimated payload and key memory (`CACHE_MAX_BYTES`). These limits exclude interpreter and index overhead. `CACHE_POOL_WEIGHTS=40,35,10,15` sets the relative weights for history, live blocks, changing edges and other responses. Edges have a hard share. The other pools can borrow unused space. Responses over a quarter of the byte budget bypass storage.
+
+Moving charts reuse aligned blocks and clip the leading block to the requested window before projection. Writes invalidate overlapping dependencies. A bounded change log checks in-flight fills and rejects uncertain results. Check pool hits, expirations, evictions, rejected fills and estimated bytes in the status response before tuning.
+
+The browser keeps up to 64 history payloads and 96 rolling blocks in IndexedDB. Fixed history requires validation against its digest and the current server response. The server confirms rolling block identities before reuse. Disabled or unavailable storage falls back to ordinary requests. Active alerts bypass HTTP storage.
+
+SQLite maintains diagnostic counts during writes. Initial and daily reconciliation scan the historical table in the background. Check snapshot age separately from feed freshness. The additional tables and triggers remain compatible with the prior receiver on rollback.
+
+Run `PYTHONPATH=ercot-receiver python3 scripts/benchmark_receiver_cache.py` to replay 90 moving windows across 16 synthetic series at three sampling cadences. Compare sample digests and read counts before interpreting machine-dependent timings.
+
 ## Source timing and gap recovery
 
 System Health distinguishes observation or interval time, report publication, collector retrieval and receiver health reporting. Core field checks flag partial reports even when the HTTP request succeeded. Last observed times survive an omitted field. The public heartbeat checks for missing required fields. Matching timestamps are required for current supply ratios and fuel shares.

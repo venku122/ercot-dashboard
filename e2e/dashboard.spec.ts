@@ -458,8 +458,14 @@ test("live background refresh keeps populated KPI text and dimensions stable", a
   await page.goto("/");
 
   const card = page.locator('[data-metric-id="demand"]');
+  // Measure after the initial charts above the KPI have settled.
+  await expect(page.locator('[data-chart-id="supply-demand"] canvas')).toHaveAttribute(
+    "data-chart-ready",
+    "true",
+  );
   await page.getByText("Grid Health inputs and scoring", { exact: true }).click();
   const value = card.locator("strong");
+  await expect(value).toContainText("GW");
   const originalText = await value.textContent();
   const originalBox = await card.boundingBox();
   await page.clock.fastForward(300_000);
